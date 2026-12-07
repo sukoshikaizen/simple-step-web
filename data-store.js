@@ -178,7 +178,11 @@
       db.taskDayPlans.push({ id: `${task.id}:${task.todayDate}`, type: "task_day_plan", taskId: task.id, businessDate: task.todayDate, selectedAt: stamp, createdAt: stamp, updatedAt: stamp });
     }
     db.wishLists = db.wishLists.map((list, index) => { const createdAt = list.createdAt || now(); return { id: list.id || id(), type: "wish_list", name: String(list.name || "").trim(), displayOrder: Number.isInteger(list.displayOrder) ? list.displayOrder : index + 1, createdAt, updatedAt: list.updatedAt || createdAt, deletedAt: list.deletedAt || null }; }).filter(list => list.name);
-    db.journals = db.journals.map(journal => ({ ...journal, journalKind: journal.journalKind === "one_line" ? "one_line" : "standard", journalCategoryId: journal.journalCategoryId || "" }));
+    db.journals = db.journals.map(journal => ({
+      ...journal,
+      journalKind: ["one_line", "activity_log"].includes(journal.journalKind) ? journal.journalKind : "standard",
+      journalCategoryId: journal.journalCategoryId || ""
+    }));
     db.journalCategories = db.journalCategories.map(category => { const createdAt = category.createdAt || now(); return { id: category.id || id(), type: "journal_category", name: String(category.name || "").trim(), active: category.active !== false, createdAt, updatedAt: category.updatedAt || createdAt, deletedAt: category.deletedAt || null }; }).filter(category => category.name);
     db.categories = db.categories.map((category, index) => ({ ...category, description: String(category.description || ""), displayOrder: Number.isInteger(category.displayOrder) ? category.displayOrder : index + 1 }));
     db.projects = db.projects.map((project, index) => ({
@@ -377,10 +381,18 @@
     const cloud = window.SimpleStepCloud;
     const user = cloud?.getUser();
     if (!cloud?.client || !user) return null;
-    const { data, error } = await cloud.client.from("simple_step_records")
-      .select("record_type,record_id,payload,updated_at");
-    if (error) throw error;
-    return data || [];
+    const rows = [], pageSize = 500;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await cloud.client.from("simple_step_records")
+        .select("record_type,record_id,payload,updated_at")
+        .order("record_type")
+        .order("record_id")
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      const page = data || [];
+      rows.push(...page);
+      if (page.length < pageSize) return rows;
+    }
   }
 
   async function saveCloud(db) {
