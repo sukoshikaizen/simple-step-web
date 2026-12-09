@@ -85,7 +85,7 @@ function setupSelectionModeControls(){
   anchor.insertAdjacentElement("afterend",control);
  }
 }
-function setupPageModeDocks(){for(const pageId of ["today","capture"]){const page=$("#"+pageId);if(!page||page.querySelector(".page-mode-dock"))continue;const form=page.querySelector(".quick-capture-form"),completion=page.querySelector(".completion-mode-control"),selection=page.querySelector(".selection-mode-control"),dock=document.createElement("div");dock.className="page-mode-dock";dock.setAttribute("aria-label","表示・操作モード");form.insertAdjacentElement("afterend",dock);if(completion)dock.append(completion);if(selection)dock.append(selection);if(pageId==="capture"){const view=page.querySelector(".view-switch");if(view){view.classList.add("page-mode-view-switch");dock.append(view)}}}}
+function setupPageModeDocks(){for(const pageId of ["today","capture"]){const page=$("#"+pageId);if(!page||page.querySelector(".page-mode-dock"))continue;const form=page.querySelector(".quick-capture-form"),completion=page.querySelector(".completion-mode-control"),selection=page.querySelector(".selection-mode-control"),dock=document.createElement("div");dock.className="page-mode-dock";dock.setAttribute("aria-label","表示・操作モード");const anchor=page.querySelector("#todayActivityLog")||form;anchor.insertAdjacentElement("afterend",dock);if(completion)dock.append(completion);if(selection)dock.append(selection);if(pageId==="capture"){const view=page.querySelector(".view-switch");if(view){view.classList.add("page-mode-view-switch");dock.append(view)}}}}
 function clearSelectionModes(){for(const state of Object.values(selectionState)){state.active=false;state.ids.clear()}}
 function selectionItems(page){const state=selectionState[page];return state?[...state.ids].map(id=>db.tasks.find(item=>item.id===id)).filter(item=>page==="wishlist"?isWish(item):approved(item)&&item.status!=="done"):[]}
 function renderSelectionModes(){
@@ -120,19 +120,26 @@ function activityLogsFor(day){
 function activityLogTime(entry){
  return new Date(entry.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
 }
-function activityLogListHtml(logs){
- return `<ol class="activity-log-list">${logs.map(entry=>`<li>
-  <time datetime="${esc(entry.createdAt)}">${esc(activityLogTime(entry))}</time>
-  <span>${esc(entry.text)}</span>
-  <button class="activity-log-edit" type="button" data-action="edit-activity-log" data-id="${esc(entry.id)}" aria-label="${esc(activityLogTime(entry))}の行動ログを編集">編集</button>
- </li>`).join("")}</ol>`;
+function activityLogListHtml(logs,previewDay){
+ return `<ol class="activity-log-list">${logs.map(entry=>{
+  const time=activityLogTime(entry);
+  const date=previewDay&&entry.entryDate!==previewDay?new Date(entry.entryDate+"T12:00:00").toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"}):"";
+  const label=date?`${date} ${time}`:time;
+  return `<li>
+   <time datetime="${esc(entry.createdAt)}">${esc(label)}</time>
+   <span>${esc(entry.text)}</span>
+   <button class="activity-log-edit" type="button" data-action="edit-activity-log" data-id="${esc(entry.id)}" aria-label="${esc(label)}の行動ログを編集">編集</button>
+  </li>`;
+ }).join("")}</ol>`;
 }
 function activityLogDayHtml(day,logs){
  return `<article class="activity-log-day card"><div class="activity-log-day-heading"><strong>行動ログ</strong><time datetime="${esc(day)}">${esc(day)}</time></div>${activityLogListHtml(logs)}</article>`;
 }
-function renderTodayActivityLogs(){
- const logs=activityLogsFor(currentDay());
+function renderActivityLogs(){
+ const today=currentDay(),logs=activityLogsFor(today);
  $("#todayActivityLogs").innerHTML=logs.length?activityLogListHtml(logs):'<p class="activity-log-empty">今日の行動ログはまだありません。</p>';
+ const recent=newest(db.journals.filter(entry=>isLive(entry)&&entry.journalKind==="activity_log")).slice(0,3).reverse();
+ $("#recentActivityLogs").innerHTML=recent.length?activityLogListHtml(recent,today):"";
 }
 function dailyRecords(day){const rows=[];for(const task of newest(db.tasks.filter(item=>approved(item)&&item.status==="done"&&taskDate(item)===day)))rows.push({order:task.completedAt||day,html:recordRow("完了",task.title,[nameOf("categories",task.categoryId,true),nameOf("projects",task.projectId,true)].filter(Boolean).join("・"))});for(const check of db.themeChecks.filter(item=>isLive(item)&&item.businessDate===day)){const theme=db.themes.find(item=>item.id===check.themeId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("継続",theme?.name||"削除済みの継続テーマ",check.note||"チェックのみ")})}for(const check of db.routineChecks.filter(item=>item.checked&&item.businessDate===day)){const routine=db.routines.find(item=>item.id===check.routineId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("ルーティン",routine?.title||"削除済みのルーティン")})}for(const check of db.patrolChecks.filter(item=>item.checked&&item.businessDate===day)){const place=db.patrolPlaces.find(item=>item.id===check.patrolPlaceId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("巡回",place?.name||"削除済みの巡回場所",check.backfilled?"後から記録":"")})}for(const journal of db.journals.filter(item=>isLive(item)&&item.journalKind!=="activity_log"&&item.entryDate===day)){const label=journal.journalKind==="one_line"?"ひとこと日記":"日記";rows.push({order:journal.createdAt||day,html:recordRow(label,journal.text,nameOf("journalCategories",journal.journalCategoryId,true))})}if(day<currentDay()){
  const logs=activityLogsFor(day);
@@ -245,7 +252,7 @@ function recentJournalEntries(today){
 function renderJournals(){
  const rows=recentJournalEntries(currentDay()),categories=liveJournalCategories();
  const selectedCategory=$("#oneLineCategory")?.value||"";
- renderTodayActivityLogs();
+ renderActivityLogs();
  $("#journalTimeline").innerHTML=rows.length?rows.map(entry=>entry.logs?activityLogDayHtml(entry.day,entry.logs):journalHtml(entry)).join(""):"<div class='empty'>最初の日記を書いてみましょう。</div>";
  $("#oneLineCategory").innerHTML=categories.length?journalCategoryOptions(selectedCategory):'<option value="">先にテーマを追加してください</option>';
  $("#oneLineForm button").disabled=!categories.length;
@@ -349,8 +356,9 @@ function openProjectEditor(projectId){const project=db.projects.find(item=>item.
 function updateThemeEditorFields(){const frequency=$("#editThemeFrequency").value;$("#editThemeWeekdays").hidden=frequency!=="weekdays";$("#editThemeWeeklyTargetField").hidden=frequency!=="weekly"}
 function openThemeEditor(themeId){const theme=db.themes.find(item=>item.id===themeId&&isLive(item));if(!theme)return;$("#editThemeId").value=theme.id;$("#editThemeName").value=theme.name;$("#editThemeDescription").value=theme.description||"";$("#editThemeCategory").innerHTML=options("categories",theme.categoryId);$("#editThemeProject").innerHTML=projectOptions(theme.categoryId,theme.projectId);$("#editThemeFrequency").value=theme.frequency||"daily";$("#editThemeWeeklyTarget").value=theme.weeklyTarget||3;$$('#editThemeWeekdays input').forEach(input=>input.checked=(theme.daysOfWeek||[]).includes(Number(input.value)));$("#editThemeActive").checked=theme.active!==false;updateThemeEditorFields();$("#themeEditor").showModal()}
 function openOneLineEditor(id){const journal=db.journals.find(j=>j.id===id&&isLive(j)&&j.journalKind==="one_line");if(!journal)return;const categories=db.journalCategories.filter(c=>isLive(c)||c.id===journal.journalCategoryId);$("#editOneLineId").value=journal.id;$("#editOneLineDate").value=journal.entryDate;$("#editOneLineCategory").innerHTML=categories.map(c=>`<option value="${c.id}" ${c.id===journal.journalCategoryId?"selected":""}>${esc(c.name)}${c.deletedAt?"（削除済み）":""}</option>`).join("");$("#editOneLineText").value=journal.text;$("#oneLineEditor").showModal()}
-function setupActivityLogForm(){
- const form=$("#activityLogForm"),input=$("#activityLogInput"),button=$("#activityLogAdd"),status=$("#activityLogStatus");
+function setupActivityLogForm(form){
+ const input=form.querySelector("input"),button=form.querySelector('button[type="submit"]');
+ const status=form.parentElement.querySelector("[data-activity-log-status]");
  let pendingEntry=null;
  form.addEventListener("submit",async event=>{
   event.preventDefault();
@@ -367,7 +375,8 @@ function setupActivityLogForm(){
   const entry=pendingEntry,submittedDb=db;
   const alreadyPresent=submittedDb.journals.some(journal=>journal.id===entry.id);
   if(!alreadyPresent)submittedDb.journals.push(entry);
-  button.disabled=true;
+  const submitButtons=$$('[data-activity-log-form] button[type="submit"]');
+  submitButtons.forEach(submit=>submit.disabled=true);
   input.readOnly=true;
   status.textContent="";
   try{
@@ -378,7 +387,7 @@ function setupActivityLogForm(){
    console.error("Activity log save failed",error);
    return;
   }finally{
-   button.disabled=false;
+   submitButtons.forEach(submit=>submit.disabled=false);
    input.readOnly=false;
   }
   if(db!==submittedDb&&!db.journals.some(journal=>journal.id===entry.id))db.journals.push(entry);
@@ -460,7 +469,7 @@ function setupActivityLogEditor(){
  dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault()});
 }
 function setupEvents(){
-setupActivityLogForm();
+$$("[data-activity-log-form]").forEach(setupActivityLogForm);
 setupActivityLogEditor();
 document.body.addEventListener("click",e=>{const card=e.target.closest(".selection-mode-item");if(!card||e.target.closest(".selection-check"))return;const page=card.dataset.selectionPage,state=selectionState[page],id=card.dataset.taskId;if(!state||!id)return;e.preventDefault();e.stopImmediatePropagation();state.ids.has(id)?state.ids.delete(id):state.ids.add(id);renderSelectionModes()},true);
 document.body.addEventListener("change",e=>{const input=e.target.closest("[data-select-item]");if(!input)return;const state=selectionState[input.dataset.selectionPage];if(!state)return;input.checked?state.ids.add(input.value):state.ids.delete(input.value);renderSelectionModes()});
