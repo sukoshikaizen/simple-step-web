@@ -18,7 +18,10 @@
 <section id="wishlist" class="page"><header class="page-heading"><div><p class="eyebrow">Wishリスト</p><h1>いつか叶えたいこと</h1></div><span id="wishCount" class="count"></span></header><form id="wishForm" class="quick-wish-form card"><input id="wishTitle" maxlength="240" required placeholder="Wishを追加"><select id="wishListForNew" aria-label="登録先リスト"></select><button class="primary-button">追加</button></form><div id="wishListTabs" class="wish-list-tabs" aria-label="Wishリスト切り替え"></div><div class="wish-toolbar"><div class="view-switch" aria-label="Wishの表示順"><button type="button" data-wish-view="newest">登録順</button><button type="button" data-wish-view="hierarchy">カテゴリ・プロジェクト順</button></div></div><div id="wishItems" class="stack"></div><details class="wish-list-manager card"><summary>リストの管理</summary><form id="wishListForm" class="inline-form"><input id="wishListName" maxlength="80" required placeholder="新しいリスト名"><button class="secondary-button">追加</button></form><div id="wishListManage" class="stack"></div></details></section>
 <section id="journal" class="page"><header class="page-heading"><div><p class="eyebrow">日記</p><h1>一日全体のことを残す</h1></div></header>
 <section class="card activity-log-card" aria-labelledby="activityLogHeading">
-  <h2 id="activityLogHeading">行動ログ</h2>
+  <div class="activity-log-day-heading">
+    <h2 id="activityLogHeading">行動ログ</h2>
+    <button id="copyTodayActivityLog" class="activity-log-copy secondary-button" type="button" data-copy-activity-log="today" disabled>コピー</button>
+  </div>
   <form id="activityLogForm" class="primary-input" data-activity-log-form>
     <input id="activityLogInput" type="text" maxlength="500" required aria-label="行動ログ" placeholder="例：請求書を送った">
     <button id="activityLogAdd" class="primary-button" type="submit">追加</button>
@@ -59,4 +62,4 @@
     </div>
   </form>
 </dialog>
-<link rel="stylesheet" href="adjustments.css?v=39"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.84.0/dist/umd/supabase.min.js"></script><script src="supabase-config.js?v=1"></script><script src="cloud-sync.js?v=2"></script><script src="data-store.js?v=17"></script><script src="app.js?v=52"></script></body></html>
+<link rel="stylesheet" href="adjustments.css?v=40"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.84.0/dist/umd/supabase.min.js"></script><script src="supabase-config.js?v=1"></script><script src="cloud-sync.js?v=2"></script><script src="data-store.js?v=17"></script><script src="app.js?v=53"></script></body></html>

@@ -133,11 +133,20 @@ function activityLogListHtml(logs,previewDay){
  }).join("")}</ol>`;
 }
 function activityLogDayHtml(day,logs){
- return `<article class="activity-log-day card"><div class="activity-log-day-heading"><strong>行動ログ</strong><time datetime="${esc(day)}">${esc(day)}</time></div>${activityLogListHtml(logs)}</article>`;
+ return `<article class="activity-log-day card">
+  <div class="activity-log-day-heading">
+   <strong>行動ログ</strong><time datetime="${esc(day)}">${esc(day)}</time>
+   <button class="activity-log-copy secondary-button" type="button" data-copy-activity-log="${esc(day)}">コピー</button>
+  </div>
+  ${activityLogListHtml(logs)}
+ </article>`;
 }
 function renderActivityLogs(){
  const today=currentDay(),logs=activityLogsFor(today);
  $("#todayActivityLogs").innerHTML=logs.length?activityLogListHtml(logs):'<p class="activity-log-empty">今日の行動ログはまだありません。</p>';
+ const copyButton=$("#copyTodayActivityLog");
+ copyButton.disabled=!logs.length;
+ copyButton.textContent="コピー";
  const recent=newest(db.journals.filter(entry=>isLive(entry)&&entry.journalKind==="activity_log")).slice(0,3).reverse();
  $("#recentActivityLogs").innerHTML=recent.length?activityLogListHtml(recent,today):"";
 }
@@ -468,9 +477,38 @@ function setupActivityLogEditor(){
  closeButton.addEventListener("click",()=>dialog.close());
  dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault()});
 }
+async function copyActivityLog(event){
+ const button=event.target.closest("[data-copy-activity-log]");
+ if(!button||button.disabled)return;
+ const requestedDay=button.dataset.copyActivityLog;
+ const logs=activityLogsFor(requestedDay==="today"?currentDay():requestedDay);
+ if(!logs.length)return;
+ const text=logs.map(entry=>`${activityLogTime(entry)}　${entry.text}`).join("\n");
+ try{
+  await navigator.clipboard.writeText(text);
+  button.textContent="コピーしました";
+ }catch{
+  const selection=document.createElement("textarea"),focused=document.activeElement;
+  selection.value=text;
+  selection.readOnly=true;
+  selection.className="activity-log-copy-buffer";
+  document.body.append(selection);
+  try{
+   selection.select();
+   selection.setSelectionRange(0,text.length);
+   button.textContent=document.execCommand("copy")?"コピーしました":"コピーできませんでした";
+  }catch{
+   button.textContent="コピーできませんでした";
+  }finally{
+   selection.remove();
+   focused?.focus({preventScroll:true});
+  }
+ }
+}
 function setupEvents(){
 $$("[data-activity-log-form]").forEach(setupActivityLogForm);
 setupActivityLogEditor();
+document.body.addEventListener("click",copyActivityLog);
 document.body.addEventListener("click",e=>{const card=e.target.closest(".selection-mode-item");if(!card||e.target.closest(".selection-check"))return;const page=card.dataset.selectionPage,state=selectionState[page],id=card.dataset.taskId;if(!state||!id)return;e.preventDefault();e.stopImmediatePropagation();state.ids.has(id)?state.ids.delete(id):state.ids.add(id);renderSelectionModes()},true);
 document.body.addEventListener("change",e=>{const input=e.target.closest("[data-select-item]");if(!input)return;const state=selectionState[input.dataset.selectionPage];if(!state)return;input.checked?state.ids.add(input.value):state.ids.delete(input.value);renderSelectionModes()});
 document.body.addEventListener("click",async e=>{const button=e.target.closest("[data-action]"),action=button?.dataset.action;if(!["toggle-selection-mode","selected-to-wish","selected-to-task","selected-to-project","task-to-wish","task-to-project","wish-to-project"].includes(action))return;e.preventDefault();e.stopImmediatePropagation();const page=button.dataset.selectionPage,state=selectionState[page];if(action==="toggle-selection-mode"&&state){state.active=!state.active;if(!state.active)state.ids.clear();renderSelectionModes();return}if(action==="task-to-wish"||action==="task-to-project"){const task=db.tasks.find(item=>item.id===button.closest("[data-task-id]")?.dataset.taskId&&approved(item));if(!task)return;action==="task-to-wish"?openWishConversion([task.id]):openProjectConversion([task.id]);return}if(action==="wish-to-project"){const wish=db.tasks.find(item=>item.id===button.closest("[data-task-id]")?.dataset.taskId&&isWish(item));if(wish)openProjectConversion([wish.id]);return}const items=selectionItems(page);if(!items.length)return;if(action==="selected-to-wish"){openWishConversion(items.map(item=>item.id));return}if(action==="selected-to-project"){openProjectConversion(items.map(item=>item.id));return}if(action==="selected-to-task"){items.filter(isWish).forEach(convertWishToTask);clearSelectionModes();await persist();renderAll()} });

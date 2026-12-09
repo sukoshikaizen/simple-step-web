@@ -64,6 +64,9 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 .activity-log-list li>span{overflow-wrap:anywhere;white-space:pre-wrap}
 .activity-log-day{min-width:0;padding:10px 12px;box-shadow:none}
 .activity-log-day-heading{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding-bottom:4px;color:var(--green)}
+.activity-log-copy{margin-left:auto;padding:5px 9px;font-size:.82rem;white-space:nowrap}
+.activity-log-copy:disabled{opacity:.48;cursor:default}
+.activity-log-copy-buffer{position:fixed;inset:0 auto auto 0;width:1px;height:1px;opacity:0;pointer-events:none}
 .activity-log-edit{padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--green);font-size:.875rem;white-space:nowrap}
 .activity-log-editor-time{margin:0;color:var(--muted)}
 #editActivityLogStatus:empty{display:none}
