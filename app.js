@@ -117,11 +117,15 @@ function recordRow(kind,title,detail=""){return `<article class="daily-record-ro
 function activityLogsFor(day){
  return newest(db.journals.filter(entry=>isLive(entry)&&entry.journalKind==="activity_log"&&entry.entryDate===day)).reverse();
 }
+function activityLogTime(entry){
+ return new Date(entry.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
+}
 function activityLogListHtml(logs){
- return `<ol class="activity-log-list">${logs.map(entry=>{
-  const time=new Date(entry.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
-  return `<li><time datetime="${esc(entry.createdAt)}">${esc(time)}</time><span>${esc(entry.text)}</span></li>`;
- }).join("")}</ol>`;
+ return `<ol class="activity-log-list">${logs.map(entry=>`<li>
+  <time datetime="${esc(entry.createdAt)}">${esc(activityLogTime(entry))}</time>
+  <span>${esc(entry.text)}</span>
+  <button class="activity-log-edit" type="button" data-action="edit-activity-log" data-id="${esc(entry.id)}" aria-label="${esc(activityLogTime(entry))}の行動ログを編集">編集</button>
+ </li>`).join("")}</ol>`;
 }
 function activityLogDayHtml(day,logs){
  return `<article class="activity-log-day card"><div class="activity-log-day-heading"><strong>行動ログ</strong><time datetime="${esc(day)}">${esc(day)}</time></div>${activityLogListHtml(logs)}</article>`;
@@ -261,7 +265,7 @@ function pendingChangeHtml(c){const task=db.tasks.find(t=>t.id===c.taskId),label
 function renderPending(){const tasks=db.tasks.filter(t=>isLive(t)&&t.approvalStatus==="pending"),changes=db.aiChanges.filter(c=>c.status==="pending");$("#inboxBadge").hidden=!(tasks.length+changes.length);$("#inboxBadge").textContent=tasks.length+changes.length;$("#approveAll").disabled=!(tasks.length+changes.length);$("#pendingItems").innerHTML=tasks.length+changes.length?[...tasks.map(pendingTaskHtml),...changes.map(pendingChangeHtml)].join(""):"<div class='empty'>未承認の項目はありません。</div>"}
 function approvePendingTask(task){let rule=null;if(task.pendingRecurrence){rule=Data.normalizeRecurringRule({id:uid(),title:task.title,description:task.description,categoryId:task.categoryId,projectId:task.projectId,priority:task.priority,estimateMinutes:task.estimateMinutes,...task.pendingRecurrence,approvalStatus:"approved",source:"ai",updatedBy:"user",createdAt:now(),updatedAt:now()});db.recurringRules.push(rule)}trackTaskPlanChange(task,currentDay());Data.updateTask(task,{approvalStatus:"approved",todayDate:currentDay(),recurrenceRuleId:rule?.id||task.recurrenceRuleId,occurrenceDate:rule?currentDay():task.occurrenceDate,pendingRecurrence:null},"user");Data.generateDueTasks(db,currentDay())}
 function rejectPendingTask(task){Data.updateTask(task,{deletedAt:now(),pendingRecurrence:null},"user")}
-function renderDeleted(){const rows=[...db.tasks.filter(x=>x.deletedAt).map(x=>({...x,kind:"task",label:x.title,kindLabel:x.recordKind==="wish"?"Wish":"タスク"})),...db.journals.filter(x=>x.deletedAt).map(x=>({...x,kind:"journal",label:x.text,kindLabel:"日記"})),...db.contextNotes.filter(x=>x.deletedAt).map(x=>({...x,kind:"contextNote",label:x.text,kindLabel:"メモ"}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));$("#deletedItems").innerHTML=rows.length?rows.map(x=>`<article class="item" data-id="${x.id}" data-kind="${x.kind}"><div class="item-body"><p class="item-title">${esc(x.label)}</p><div class="meta"><span>${x.kindLabel}</span></div></div><div class="button-row"><button class="secondary-button" data-action="restore">復元</button><button class="more danger" data-action="purge">完全削除</button></div></article>`).join(""):"<div class='empty'>削除済みの記録はありません。</div>";$("#purgeAllDeleted").disabled=!rows.length}
+function renderDeleted(){const rows=[...db.tasks.filter(x=>x.deletedAt).map(x=>({...x,kind:"task",label:x.title,kindLabel:x.recordKind==="wish"?"Wish":"タスク"})),...db.journals.filter(x=>x.deletedAt).map(x=>({...x,kind:"journal",label:x.text,kindLabel:x.journalKind==="activity_log"?"行動ログ":"日記"})),...db.contextNotes.filter(x=>x.deletedAt).map(x=>({...x,kind:"contextNote",label:x.text,kindLabel:"メモ"}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));$("#deletedItems").innerHTML=rows.length?rows.map(x=>`<article class="item" data-id="${x.id}" data-kind="${x.kind}"><div class="item-body"><p class="item-title">${esc(x.label)}</p><div class="meta"><span>${x.kindLabel}</span></div></div><div class="button-row"><button class="secondary-button" data-action="restore">復元</button><button class="more danger" data-action="purge">完全削除</button></div></article>`).join(""):"<div class='empty'>削除済みの記録はありません。</div>";$("#purgeAllDeleted").disabled=!rows.length}
 function orderButtons(kind,item,index,total){return `<div class="order-buttons"><button type="button" class="more" data-action="move-display-up" data-kind="${kind}" data-id="${item.id}" ${index===0?"disabled":""} aria-label="上へ">↑</button><button type="button" class="more" data-action="move-display-down" data-kind="${kind}" data-id="${item.id}" ${index===total-1?"disabled":""} aria-label="下へ">↓</button></div>`}
 function renderClassificationOrderSettings(){const root=$("#classificationOrderSettings");if(!root)return;const categories=orderedCategories(),categoryRows=categories.map((category,index)=>{const projects=orderedProjects(category.id);return `<section class="classification-order-group"><div class="classification-order-row category-order-row"><strong>${esc(category.name)}</strong>${orderButtons("categories",category,index,categories.length)}</div>${projects.length?`<div class="project-order-list">${projects.map((project,projectIndex)=>`<div class="classification-order-row"><span>${esc(project.name)}</span>${orderButtons("projects",project,projectIndex,projects.length)}</div>`).join("")}</div>`:'<small>所属プロジェクトなし</small>'}</section>`}).join(""),uncategorized=orderedProjects("");root.innerHTML=`<h3>カテゴリ</h3>${categoryRows||'<div class="empty compact-empty">カテゴリはありません。</div>'}<section class="classification-order-group"><div class="classification-order-row category-order-row"><strong>カテゴリなし</strong></div>${uncategorized.length?`<div class="project-order-list">${uncategorized.map((project,index)=>`<div class="classification-order-row"><span>${esc(project.name)}</span>${orderButtons("projects",project,index,uncategorized.length)}</div>`).join("")}</div>`:'<small>所属プロジェクトなし</small>'}</section>`}
 function renderSettings(){$("#weekStartsOn").value=String(db.settings.weekStartsOn);$("#dayRolloverTime").value=db.settings.dayRolloverTime;renderClassificationOrderSettings()}
@@ -385,8 +389,79 @@ function setupActivityLogForm(){
   input.focus();
  });
 }
+function setupActivityLogEditor(){
+ const dialog=$("#activityLogEditor"),form=$("#activityLogEditorForm");
+ const textField=$("#editActivityLogText"),timestamp=$("#editActivityLogTime"),status=$("#editActivityLogStatus");
+ const closeButton=$("#closeActivityLogEditor"),deleteButton=$("#deleteActivityLog");
+ const controls=[textField,...form.querySelectorAll("button")];
+ let entryId="",saving=false;
+ const findEntry=id=>db.journals.find(entry=>entry.id===id&&entry.journalKind==="activity_log");
+
+ document.body.addEventListener("click",event=>{
+  const button=event.target.closest('[data-action="edit-activity-log"]');
+  if(!button)return;
+  event.stopImmediatePropagation();
+  const entry=findEntry(button.dataset.id);
+  if(!entry||!isLive(entry)||dialog.open)return;
+  entryId=entry.id;
+  textField.value=entry.text;
+  timestamp.textContent=`記録時刻 ${dateKey(entry.createdAt)} ${activityLogTime(entry)}`;
+  status.textContent="";
+  dialog.showModal();
+ });
+
+ async function saveEntry(remove=false){
+  if(saving)return;
+  const entry=findEntry(entryId);
+  if(!entry||!isLive(entry)){
+   status.textContent="この行動ログはすでに削除されています。";
+   return;
+  }
+  const text=textField.value.trim();
+  if(!remove&&(!text||text.length>textField.maxLength)){
+   status.textContent="本文を1〜500文字で入力してください。";
+   textField.focus();
+   return;
+  }
+  if(remove&&!confirm("この行動ログを削除しますか？"))return;
+  if(!remove&&text===entry.text){
+   dialog.close();
+   return;
+  }
+  const stamp=now();
+  const changes=remove?{deletedAt:stamp,updatedAt:stamp}:{text,updatedAt:stamp};
+  const previous=Object.fromEntries(Object.keys(changes).map(key=>[key,entry[key]]));
+  Object.assign(entry,changes);
+  saving=true;
+  controls.forEach(control=>control.disabled=true);
+  status.textContent="";
+  try{
+   await persist();
+  }catch(error){
+   Object.assign(entry,previous);
+   status.textContent="保存を確認できませんでした。もう一度お試しください。";
+   console.error("Activity log edit failed",error);
+   return;
+  }finally{
+   saving=false;
+   controls.forEach(control=>control.disabled=false);
+  }
+  const latest=findEntry(entryId);
+  if(latest&&latest!==entry&&(latest.updatedAt||latest.createdAt)<=stamp)Object.assign(latest,changes);
+  dialog.close();
+  renderAll();
+ }
+ form.addEventListener("submit",event=>{
+  event.preventDefault();
+  return saveEntry();
+ });
+ deleteButton.addEventListener("click",()=>saveEntry(true));
+ closeButton.addEventListener("click",()=>dialog.close());
+ dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault()});
+}
 function setupEvents(){
 setupActivityLogForm();
+setupActivityLogEditor();
 document.body.addEventListener("click",e=>{const card=e.target.closest(".selection-mode-item");if(!card||e.target.closest(".selection-check"))return;const page=card.dataset.selectionPage,state=selectionState[page],id=card.dataset.taskId;if(!state||!id)return;e.preventDefault();e.stopImmediatePropagation();state.ids.has(id)?state.ids.delete(id):state.ids.add(id);renderSelectionModes()},true);
 document.body.addEventListener("change",e=>{const input=e.target.closest("[data-select-item]");if(!input)return;const state=selectionState[input.dataset.selectionPage];if(!state)return;input.checked?state.ids.add(input.value):state.ids.delete(input.value);renderSelectionModes()});
 document.body.addEventListener("click",async e=>{const button=e.target.closest("[data-action]"),action=button?.dataset.action;if(!["toggle-selection-mode","selected-to-wish","selected-to-task","selected-to-project","task-to-wish","task-to-project","wish-to-project"].includes(action))return;e.preventDefault();e.stopImmediatePropagation();const page=button.dataset.selectionPage,state=selectionState[page];if(action==="toggle-selection-mode"&&state){state.active=!state.active;if(!state.active)state.ids.clear();renderSelectionModes();return}if(action==="task-to-wish"||action==="task-to-project"){const task=db.tasks.find(item=>item.id===button.closest("[data-task-id]")?.dataset.taskId&&approved(item));if(!task)return;action==="task-to-wish"?openWishConversion([task.id]):openProjectConversion([task.id]);return}if(action==="wish-to-project"){const wish=db.tasks.find(item=>item.id===button.closest("[data-task-id]")?.dataset.taskId&&isWish(item));if(wish)openProjectConversion([wish.id]);return}const items=selectionItems(page);if(!items.length)return;if(action==="selected-to-wish"){openWishConversion(items.map(item=>item.id));return}if(action==="selected-to-project"){openProjectConversion(items.map(item=>item.id));return}if(action==="selected-to-task"){items.filter(isWish).forEach(convertWishToTask);clearSelectionModes();await persist();renderAll()} });

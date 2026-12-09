@@ -58,9 +58,12 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 #activityLogStatus:empty{display:none}
 #activityLogStatus,.activity-log-empty{margin:0;color:var(--muted);font-size:.85rem}
 .activity-log-list{margin:0;padding:0;list-style:none}
-.activity-log-list li{display:grid;grid-template-columns:3.25em minmax(0,1fr);gap:8px;align-items:baseline;padding:6px 0}
+.activity-log-list li{display:grid;grid-template-columns:3.25em minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:4px 0}
 .activity-log-list li+li{border-top:1px solid var(--line)}
 .activity-log-list time,.activity-log-day-heading time{color:var(--muted);font-size:.875rem;font-variant-numeric:tabular-nums}
 .activity-log-list li>span{overflow-wrap:anywhere;white-space:pre-wrap}
 .activity-log-day{min-width:0;padding:10px 12px;box-shadow:none}
 .activity-log-day-heading{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding-bottom:4px;color:var(--green)}
+.activity-log-edit{padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--green);font-size:.875rem;white-space:nowrap}
+.activity-log-editor-time{margin:0;color:var(--muted)}
+#editActivityLogStatus:empty{display:none}
