@@ -69,6 +69,10 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 .activity-log-copy-buffer{position:fixed;inset:0 auto auto 0;width:1px;height:1px;opacity:0;pointer-events:none}
 .activity-log-edit{padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--green);font-size:.875rem;white-space:nowrap}
 .activity-log-editor-time{margin:0;color:var(--muted)}
+.activity-log-supplement{color:var(--green);font-size:.875rem}
+.activity-log-placement{display:flex;gap:8px;flex-wrap:wrap}
+.activity-log-placement[hidden]{display:none}
+#saveActivityLogEditor{margin-left:auto}
 #editActivityLogStatus:empty{display:none}
 .activity-log-quick{gap:5px;margin-bottom:10px;padding:8px 10px;box-shadow:none}
 .activity-log-quick .activity-log-list li{grid-template-columns:minmax(3.25em,max-content) minmax(0,1fr) auto}

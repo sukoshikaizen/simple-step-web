@@ -114,19 +114,54 @@ function menuHtml(review=false){return `<div class="menu"><button class="more" d
 function taskHtml(t,{review=false,complete=false}={}){return `<article class="item" data-task-id="${t.id}">${complete?'<button class="complete" data-action="complete" title="完了">✓</button>':""}<div class="item-body"><p class="item-title">${esc(t.title)}</p><div class="meta">${metaFor(t)}</div></div>${menuHtml(review)}</article>`}
 function journalHtml(j){const theme=nameOf("themes",j.themeId,true),category=nameOf("journalCategories",j.journalCategoryId,true),editable=j.journalKind==="one_line";return `<article class="item journal-item ${editable?"one-line-journal-item":""}" data-journal-id="${j.id}"><div><div class="meta"><span>${esc(j.entryDate)}</span><span>${new Date(j.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})}</span>${theme?`<span>テーマ：${esc(theme)}</span>`:""}${category?`<span>ひとこと日記：${esc(category)}</span>`:""}</div>${editable?`<button class="journal-text journal-edit-button" data-action="edit-one-line">${esc(j.text)}</button>`:`<p class="journal-text">${esc(j.text)}</p>`}</div><div class="menu"><button class="more" data-action="menu">•••</button><div class="menu-panel" hidden><button class="danger" data-action="delete-journal">削除する</button></div></div></article>`}
 function recordRow(kind,title,detail=""){return `<article class="daily-record-row"><span class="daily-record-kind">${esc(kind)}</span><div><strong>${esc(title)}</strong>${detail?`<p>${esc(detail)}</p>`:""}</div></article>`}
+function orderedActivityLogs(entries){
+ const chronological=[...entries].sort((a,b)=>newestFirst(b,a)||String(a.id||"").localeCompare(String(b.id||"")));
+ const byId=new Map(chronological.filter(entry=>entry.id).map(entry=>[entry.id,entry]));
+ const children=new Map(),roots=[];
+ for(const entry of chronological){
+  const placement=entry.activityLogPlacement,anchor=byId.get(placement?.anchorId);
+  if(!anchor||anchor===entry){
+   roots.push(entry);
+   continue;
+  }
+  if(!children.has(anchor))children.set(anchor,{before:[],after:[]});
+  children.get(anchor)[placement.side==="before"?"before":"after"].push(entry);
+ }
+ const ordered=[],visited=new Set();
+ function visit(entry){
+  if(visited.has(entry))return;
+  visited.add(entry);
+  const branches=children.get(entry);
+  branches?.before.forEach(visit);
+  if(isLive(entry))ordered.push(entry);
+  // The most recent "after" insertion sits closest to its anchor.
+  branches?.after.reverse().forEach(visit);
+ }
+ // Keep a supplement near the original time even if its anchor was purged.
+ const anchorTime=entry=>entry.activityLogPlacement?.anchorTime||entry.createdAt||"";
+ roots.sort((a,b)=>anchorTime(a).localeCompare(anchorTime(b))).forEach(visit);
+ chronological.forEach(visit);
+ return ordered;
+}
 function activityLogsFor(day){
- return newest(db.journals.filter(entry=>isLive(entry)&&entry.journalKind==="activity_log"&&entry.entryDate===day)).reverse();
+ return orderedActivityLogs(db.journals.filter(entry=>entry.journalKind==="activity_log"&&entry.entryDate===day));
+}
+function activityLogDayStamp(logs){
+ return logs.reduce((stamp,entry)=>{
+  const time=entry.activityLogPlacement?.anchorTime||entry.createdAt||"";
+  return time>stamp?time:stamp;
+ },"");
 }
 function activityLogTime(entry){
  return new Date(entry.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
 }
 function activityLogListHtml(logs,previewDay){
  return `<ol class="activity-log-list">${logs.map(entry=>{
-  const time=activityLogTime(entry);
+  const time=entry.activityLogPlacement?"追記":activityLogTime(entry);
   const date=previewDay&&entry.entryDate!==previewDay?new Date(entry.entryDate+"T12:00:00").toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"}):"";
   const label=date?`${date} ${time}`:time;
   return `<li>
-   <time datetime="${esc(entry.createdAt)}">${esc(label)}</time>
+   ${entry.activityLogPlacement?`<span class="activity-log-supplement">${esc(label)}</span>`:`<time datetime="${esc(entry.createdAt)}">${esc(label)}</time>`}
    <span>${esc(entry.text)}</span>
    <button class="activity-log-edit" type="button" data-action="edit-activity-log" data-id="${esc(entry.id)}" aria-label="${esc(label)}の行動ログを編集">編集</button>
   </li>`;
@@ -152,7 +187,7 @@ function renderActivityLogs(){
 }
 function dailyRecords(day){const rows=[];for(const task of newest(db.tasks.filter(item=>approved(item)&&item.status==="done"&&taskDate(item)===day)))rows.push({order:task.completedAt||day,html:recordRow("完了",task.title,[nameOf("categories",task.categoryId,true),nameOf("projects",task.projectId,true)].filter(Boolean).join("・"))});for(const check of db.themeChecks.filter(item=>isLive(item)&&item.businessDate===day)){const theme=db.themes.find(item=>item.id===check.themeId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("継続",theme?.name||"削除済みの継続テーマ",check.note||"チェックのみ")})}for(const check of db.routineChecks.filter(item=>item.checked&&item.businessDate===day)){const routine=db.routines.find(item=>item.id===check.routineId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("ルーティン",routine?.title||"削除済みのルーティン")})}for(const check of db.patrolChecks.filter(item=>item.checked&&item.businessDate===day)){const place=db.patrolPlaces.find(item=>item.id===check.patrolPlaceId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("巡回",place?.name||"削除済みの巡回場所",check.backfilled?"後から記録":"")})}for(const journal of db.journals.filter(item=>isLive(item)&&item.journalKind!=="activity_log"&&item.entryDate===day)){const label=journal.journalKind==="one_line"?"ひとこと日記":"日記";rows.push({order:journal.createdAt||day,html:recordRow(label,journal.text,nameOf("journalCategories",journal.journalCategoryId,true))})}if(day<currentDay()){
  const logs=activityLogsFor(day);
- if(logs.length)rows.push({order:logs.at(-1).createdAt,html:activityLogDayHtml(day,logs)});
+ if(logs.length)rows.push({order:activityLogDayStamp(logs),html:activityLogDayHtml(day,logs)});
  }
  return rows.sort((left,right)=>String(right.order).localeCompare(String(left.order)))}
 function dailyRecordsHtml(day){const rows=dailyRecords(day);return rows.length?`<div class="daily-record-list">${rows.map(row=>row.html).join("")}</div>`:"<div class='empty'>この日の記録はありません。</div>"}
@@ -241,22 +276,20 @@ function liveJournalCategories(){return db.journalCategories.filter(category=>is
 function journalCategoryOptions(selected=""){return liveJournalCategories().map(category=>`<option value="${category.id}" ${category.id===selected?"selected":""}>${esc(category.name)}</option>`).join("")}
 function recentJournalEntries(today){
  const entries=[],logsByDay=new Map();
- for(const entry of newest(db.journals.filter(isLive))){
+ for(const entry of db.journals){
   if(entry.journalKind!=="activity_log"){
-   entries.push(entry);
+   if(isLive(entry))entries.push(entry);
    continue;
   }
   if(entry.entryDate>=today)continue;
-  let group=logsByDay.get(entry.entryDate);
-  if(!group){
-   group={day:entry.entryDate,logs:[]};
-   logsByDay.set(entry.entryDate,group);
-   entries.push(group);
-  }
-  group.logs.push(entry);
+  if(!logsByDay.has(entry.entryDate))logsByDay.set(entry.entryDate,[]);
+  logsByDay.get(entry.entryDate).push(entry);
  }
- for(const group of logsByDay.values())group.logs.reverse();
- return entries.slice(0,50);
+ for(const [day,allLogs] of logsByDay){
+  const logs=orderedActivityLogs(allLogs);
+  if(logs.length)entries.push({day,logs,createdAt:activityLogDayStamp(logs)});
+ }
+ return newest(entries).slice(0,50);
 }
 function renderJournals(){
  const rows=recentJournalEntries(currentDay()),categories=liveJournalCategories();
@@ -365,6 +398,26 @@ function openProjectEditor(projectId){const project=db.projects.find(item=>item.
 function updateThemeEditorFields(){const frequency=$("#editThemeFrequency").value;$("#editThemeWeekdays").hidden=frequency!=="weekdays";$("#editThemeWeeklyTargetField").hidden=frequency!=="weekly"}
 function openThemeEditor(themeId){const theme=db.themes.find(item=>item.id===themeId&&isLive(item));if(!theme)return;$("#editThemeId").value=theme.id;$("#editThemeName").value=theme.name;$("#editThemeDescription").value=theme.description||"";$("#editThemeCategory").innerHTML=options("categories",theme.categoryId);$("#editThemeProject").innerHTML=projectOptions(theme.categoryId,theme.projectId);$("#editThemeFrequency").value=theme.frequency||"daily";$("#editThemeWeeklyTarget").value=theme.weeklyTarget||3;$$('#editThemeWeekdays input').forEach(input=>input.checked=(theme.daysOfWeek||[]).includes(Number(input.value)));$("#editThemeActive").checked=theme.active!==false;updateThemeEditorFields();$("#themeEditor").showModal()}
 function openOneLineEditor(id){const journal=db.journals.find(j=>j.id===id&&isLive(j)&&j.journalKind==="one_line");if(!journal)return;const categories=db.journalCategories.filter(c=>isLive(c)||c.id===journal.journalCategoryId);$("#editOneLineId").value=journal.id;$("#editOneLineDate").value=journal.entryDate;$("#editOneLineCategory").innerHTML=categories.map(c=>`<option value="${c.id}" ${c.id===journal.journalCategoryId?"selected":""}>${esc(c.name)}${c.deletedAt?"（削除済み）":""}</option>`).join("");$("#editOneLineText").value=journal.text;$("#oneLineEditor").showModal()}
+function newActivityLog(text,entryDate){
+ const createdAt=now();
+ return {
+  id:uid(),type:"journal",journalKind:"activity_log",text,
+  entryDate:entryDate||Data.businessDateKey(db.settings,new Date(createdAt)),
+  createdAt,updatedAt:createdAt,deletedAt:null,source:"manual"
+ };
+}
+async function saveNewActivityLog(entry){
+ const submittedDb=db;
+ const alreadyPresent=submittedDb.journals.some(journal=>journal.id===entry.id);
+ if(!alreadyPresent)submittedDb.journals.push(entry);
+ try{
+  await persist();
+ }catch(error){
+  if(!alreadyPresent)submittedDb.journals=submittedDb.journals.filter(journal=>journal.id!==entry.id);
+  throw error;
+ }
+ if(db!==submittedDb&&!db.journals.some(journal=>journal.id===entry.id))db.journals.push(entry);
+}
 function setupActivityLogForm(form){
  const input=form.querySelector("input"),button=form.querySelector('button[type="submit"]');
  const status=form.parentElement.querySelector("[data-activity-log-status]");
@@ -373,25 +426,14 @@ function setupActivityLogForm(form){
   event.preventDefault();
   const text=input.value.trim();
   if(!text||button.disabled)return;
-  if(pendingEntry?.text!==text){
-   const createdAt=now();
-   pendingEntry={
-    id:uid(),type:"journal",journalKind:"activity_log",text,
-    entryDate:Data.businessDateKey(db.settings,new Date(createdAt)),
-    createdAt,updatedAt:createdAt,deletedAt:null,source:"manual"
-   };
-  }
-  const entry=pendingEntry,submittedDb=db;
-  const alreadyPresent=submittedDb.journals.some(journal=>journal.id===entry.id);
-  if(!alreadyPresent)submittedDb.journals.push(entry);
+  if(pendingEntry?.text!==text)pendingEntry=newActivityLog(text);
   const submitButtons=$$('[data-activity-log-form] button[type="submit"]');
   submitButtons.forEach(submit=>submit.disabled=true);
   input.readOnly=true;
   status.textContent="";
   try{
-   await persist();
+   await saveNewActivityLog(pendingEntry);
   }catch(error){
-   if(!alreadyPresent)submittedDb.journals=submittedDb.journals.filter(journal=>journal.id!==entry.id);
    status.textContent="保存を確認できませんでした。もう一度「追加」を押してください。";
    console.error("Activity log save failed",error);
    return;
@@ -399,7 +441,6 @@ function setupActivityLogForm(form){
    submitButtons.forEach(submit=>submit.disabled=false);
    input.readOnly=false;
   }
-  if(db!==submittedDb&&!db.journals.some(journal=>journal.id===entry.id))db.journals.push(entry);
   pendingEntry=null;
   input.value="";
   status.textContent="記録しました。";
@@ -411,8 +452,10 @@ function setupActivityLogEditor(){
  const dialog=$("#activityLogEditor"),form=$("#activityLogEditorForm");
  const textField=$("#editActivityLogText"),timestamp=$("#editActivityLogTime"),status=$("#editActivityLogStatus");
  const closeButton=$("#closeActivityLogEditor"),deleteButton=$("#deleteActivityLog");
+ const heading=$("#activityLogEditorHeading"),submit=$("#saveActivityLogEditor");
+ const placementControls=$("#activityLogPlacementControls"),insertBefore=$("#insertActivityLogBefore"),insertAfter=$("#insertActivityLogAfter");
  const controls=[textField,...form.querySelectorAll("button")];
- let entryId="",saving=false;
+ let entryId="",saving=false,placement="",pendingEntry=null;
  const findEntry=id=>db.journals.find(entry=>entry.id===id&&entry.journalKind==="activity_log");
 
  document.body.addEventListener("click",event=>{
@@ -422,11 +465,31 @@ function setupActivityLogEditor(){
   const entry=findEntry(button.dataset.id);
   if(!entry||!isLive(entry)||dialog.open)return;
   entryId=entry.id;
+  placement="";
+  pendingEntry=null;
+  heading.textContent="行動ログを編集";
+  submit.textContent="保存";
+  deleteButton.hidden=false;
+  placementControls.hidden=!button.closest("#journal,#review");
   textField.value=entry.text;
   timestamp.textContent=`記録時刻 ${dateKey(entry.createdAt)} ${activityLogTime(entry)}`;
   status.textContent="";
   dialog.showModal();
  });
+
+ function startInsertion(side){
+  const anchor=findEntry(entryId);
+  if(!anchor||saving)return;
+  placement=side;
+  heading.textContent="行動ログを追記";
+  submit.textContent="追記する";
+  timestamp.textContent=`${anchor.entryDate} · 選んだログの${side==="before"?"前":"後"}`;
+  deleteButton.hidden=true;
+  placementControls.hidden=true;
+  textField.value="";
+  status.textContent="";
+  textField.focus();
+ }
 
  async function saveEntry(remove=false){
   if(saving)return;
@@ -442,21 +505,31 @@ function setupActivityLogEditor(){
    return;
   }
   if(remove&&!confirm("この行動ログを削除しますか？"))return;
-  if(!remove&&text===entry.text){
+  if(!placement&&!remove&&text===entry.text){
    dialog.close();
    return;
   }
   const stamp=now();
-  const changes=remove?{deletedAt:stamp,updatedAt:stamp}:{text,updatedAt:stamp};
-  const previous=Object.fromEntries(Object.keys(changes).map(key=>[key,entry[key]]));
-  Object.assign(entry,changes);
+  const changes=placement?null:remove?{deletedAt:stamp,updatedAt:stamp}:{text,updatedAt:stamp};
+  const previous={};
+  if(changes){
+   for(const key of Object.keys(changes))previous[key]=entry[key];
+   Object.assign(entry,changes);
+  }else if(pendingEntry?.text!==text){
+   pendingEntry=newActivityLog(text,entry.entryDate);
+   pendingEntry.activityLogPlacement={
+    anchorId:entry.id,side:placement,
+    anchorTime:entry.activityLogPlacement?.anchorTime||entry.createdAt
+   };
+  }
   saving=true;
   controls.forEach(control=>control.disabled=true);
   status.textContent="";
   try{
-   await persist();
+   if(changes)await persist();
+   else await saveNewActivityLog(pendingEntry);
   }catch(error){
-   Object.assign(entry,previous);
+   if(changes)Object.assign(entry,previous);
    status.textContent="保存を確認できませんでした。もう一度お試しください。";
    console.error("Activity log edit failed",error);
    return;
@@ -465,7 +538,7 @@ function setupActivityLogEditor(){
    controls.forEach(control=>control.disabled=false);
   }
   const latest=findEntry(entryId);
-  if(latest&&latest!==entry&&(latest.updatedAt||latest.createdAt)<=stamp)Object.assign(latest,changes);
+  if(changes&&latest&&latest!==entry&&(latest.updatedAt||latest.createdAt)<=stamp)Object.assign(latest,changes);
   dialog.close();
   renderAll();
  }
@@ -474,6 +547,8 @@ function setupActivityLogEditor(){
   return saveEntry();
  });
  deleteButton.addEventListener("click",()=>saveEntry(true));
+ insertBefore.addEventListener("click",()=>startInsertion("before"));
+ insertAfter.addEventListener("click",()=>startInsertion("after"));
  closeButton.addEventListener("click",()=>dialog.close());
  dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault()});
 }
@@ -483,7 +558,7 @@ async function copyActivityLog(event){
  const requestedDay=button.dataset.copyActivityLog;
  const logs=activityLogsFor(requestedDay==="today"?currentDay():requestedDay);
  if(!logs.length)return;
- const text=logs.map(entry=>`${activityLogTime(entry)}　${entry.text}`).join("\n");
+ const text=logs.map(entry=>`${entry.activityLogPlacement?"追記":activityLogTime(entry)}　${entry.text}`).join("\n");
  try{
   await navigator.clipboard.writeText(text);
   button.textContent="コピーしました";
