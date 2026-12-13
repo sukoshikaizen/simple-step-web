@@ -1,11 +1,11 @@
 input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select{padding:9px 11px}textarea{padding:10px 11px}
 .composer label{min-width:0}
-#journalDate{min-width:0;max-width:100%}
+#reviewDate{min-width:0;max-width:100%}
 .task-card-dialog .dialog-heading{gap:10px}
 .task-card-dialog .dialog-heading>div{margin-right:auto}
 #capture #taskForm{position:sticky;top:132px;z-index:8}
 .task-card-dialog .dialog-heading{position:sticky;top:-20px;z-index:3;background:var(--card);margin:-20px -20px 0;padding:20px 20px 12px}
-@media(max-width:650px){#journalDate{display:block;width:-webkit-fill-available;max-width:-webkit-fill-available;-webkit-appearance:none;appearance:none}#capture #taskForm{top:125px}.task-card-dialog #saveTaskEditor{padding:10px 13px}}
+@media(max-width:650px){#reviewDate{appearance:none}#capture #taskForm{top:125px}.task-card-dialog #saveTaskEditor{padding:10px 13px}}
 .project-subnav{display:flex;gap:8px;margin:-10px 0 22px}.project-view-button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;padding:10px 18px;font-weight:700}.project-view-button.active{background:var(--green);border-color:var(--green);color:white}.project-card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.project-summary-card{text-align:left;display:grid;gap:8px;color:inherit}.project-summary-card strong{font-size:1.1rem}.project-summary-card span,.project-summary-card small{color:var(--muted)}.project-detail-heading{display:flex;align-items:center;gap:12px}.project-detail-heading h2{margin:0}.project-detail-heading .count{margin-left:auto}#projectBrowseView .empty .secondary-button{display:block;margin-top:12px}@media(max-width:650px){.project-card-grid{grid-template-columns:1fr}.project-subnav{position:sticky;top:125px;z-index:7;background:var(--paper);padding:8px 0}.project-detail-heading{align-items:flex-start;flex-wrap:wrap}}
 .routine-task-reference{margin-bottom:28px}.routine-task-chips{display:flex;gap:7px;flex-wrap:wrap}.routine-task-chips>span{background:var(--green2);border-radius:999px;padding:7px 10px}.routine-list{display:grid;gap:10px}.routine-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px}.routine-select{display:grid;grid-template-columns:38px minmax(0,1fr);gap:8px;align-items:center;border:0;background:transparent;text-align:left;padding:3px}.routine-select strong,.routine-select small{display:block}.routine-select small{color:var(--muted);margin-top:2px}.routine-number{display:grid;place-items:center;width:34px;height:34px;border:2px solid var(--line);border-radius:50%;font-weight:800;color:var(--green)}.routine-card.selected{border-color:var(--green);background:var(--green2)}.routine-card.selected .routine-number{background:var(--green);border-color:var(--green);color:white}.routine-card.skipped{opacity:.6}.routine-card.skipped .routine-select{text-decoration:line-through}.routine-skip{border:1px solid var(--line);background:white;color:var(--muted);border-radius:9px;padding:7px 9px;font-size:.82rem;white-space:nowrap}.routine-skip.active{color:#a3483b;border-color:#d5aaa3}.routine-subnav{margin-top:-10px}@media(max-width:650px){.routine-card{grid-template-columns:minmax(0,1fr) auto;padding:7px}.routine-select{grid-template-columns:30px minmax(0,1fr);gap:6px}.routine-number{width:28px;height:28px;font-size:.78rem}.routine-skip{justify-self:end;padding:6px 7px;font-size:.72rem}.routine-subnav{position:sticky;top:125px;z-index:7;background:var(--paper);padding:8px 0}}
 .routine-card.completed{opacity:.72}.routine-card.completed strong{text-decoration:line-through}.routine-execute-list{display:grid;gap:8px}.routine-execute-card{width:100%;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:9px;align-items:center;text-align:left;color:inherit;padding:11px}.routine-execute-card strong,.routine-execute-card small{display:block}.routine-execute-card small{color:var(--muted);margin-top:2px}.routine-execute-card.completed{background:var(--green2);border-color:var(--green);opacity:.7}.routine-execute-card.completed strong{text-decoration:line-through}.routine-complete-mark{color:var(--muted);font-weight:700;white-space:nowrap;font-size:.82rem}.routine-execute-card.completed .routine-complete-mark{color:var(--green)}@media(max-width:650px){.routine-execute-card{grid-template-columns:30px minmax(0,1fr) auto;gap:6px;padding:8px}.routine-complete-mark{grid-column:auto;font-size:.7rem}.routine-execute-card .routine-number{width:28px;height:28px;font-size:.78rem}}
@@ -77,3 +77,29 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 .activity-log-quick{gap:5px;margin-bottom:10px;padding:8px 10px;box-shadow:none}
 .activity-log-quick .activity-log-list li{grid-template-columns:minmax(3.25em,max-content) minmax(0,1fr) auto}
 .activity-log-quick .activity-log-list li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.journal-view-switch{width:fit-content;margin-bottom:14px}
+.journal-view-switch button{min-width:3.5rem;padding:8px 14px}
+#journalActivityCapture[hidden]{display:none}
+.journal-calendar{margin:10px 0 16px}
+.journal-calendar>summary,.period-review-day>summary{cursor:pointer;font-weight:700;color:var(--green)}
+.journal-calendar .calendar-card{margin-top:8px}
+.period-review-nav{display:grid;gap:10px;margin-bottom:14px;padding:12px}
+.period-review-shortcuts,.period-review-dates{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.period-review-dates{justify-content:space-between}
+.period-review-dates h2{flex:1;min-width:0;text-align:center;font-size:1rem}
+.period-review-dates button:disabled{opacity:.45;cursor:default}
+.period-review-summary h3{margin:14px 0 5px;font-size:.95rem}
+.period-review-summary ul{margin:0;padding-left:1.1rem}
+.period-review-summary p{margin:5px 0 0}
+.period-review-summary .period-review-list,.period-review-breakdown ul{padding:0;list-style:none}
+.period-review-list li,.period-review-breakdown li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 12px;padding:4px 0}
+.period-review-breakdown h4{margin:8px 0 0;color:var(--green)}
+.period-review-breakdown li span,.period-review-meta{margin:3px 0 0;color:var(--muted);font-size:.875rem}
+.period-review-breakdown+.period-review-breakdown{margin-top:8px;border-top:1px solid var(--line)}
+.period-review-note,.period-review-day{padding:10px 12px;box-shadow:none}
+.period-review-note-actions{flex-wrap:wrap;justify-content:flex-end}
+.period-review-note-actions button,.period-review-dates button{padding:5px 8px}
+.period-review-day .daily-record-list{margin-top:9px}
+#periodReviewStatus:empty{display:none}
+#savePeriodReview{margin-left:auto}

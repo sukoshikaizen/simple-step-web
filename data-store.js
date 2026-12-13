@@ -41,6 +41,28 @@
 
   const monthKey = value => String(value).slice(0, 7);
 
+  function reviewPeriodFor(unit, day, weekStartsOn) {
+    if (unit === "week") {
+      const start = weekKey(day, weekStartsOn);
+      const end = new Date(start + "T12:00:00");
+      end.setDate(end.getDate() + 6);
+      return { unit, start, end: dateKey(end) };
+    }
+    const start = monthKey(day) + "-01";
+    const end = new Date(start + "T12:00:00");
+    end.setMonth(end.getMonth() + 1);
+    end.setDate(0);
+    return { unit, start, end: dateKey(end) };
+  }
+
+  function reviewJournalKind(period) {
+    const dayKey = /^\d{4}-\d{2}-\d{2}$/;
+    if (!period || !dayKey.test(period.start) || !dayKey.test(period.end) || period.start > period.end) return "";
+    if (period.unit === "week") return "weekly_review";
+    if (period.unit === "month") return "monthly_review";
+    return "";
+  }
+
   function createEmptyDatabase() {
     return {
       schemaVersion: SCHEMA_VERSION,
@@ -180,7 +202,8 @@
     db.wishLists = db.wishLists.map((list, index) => { const createdAt = list.createdAt || now(); return { id: list.id || id(), type: "wish_list", name: String(list.name || "").trim(), displayOrder: Number.isInteger(list.displayOrder) ? list.displayOrder : index + 1, createdAt, updatedAt: list.updatedAt || createdAt, deletedAt: list.deletedAt || null }; }).filter(list => list.name);
     db.journals = db.journals.map(journal => ({
       ...journal,
-      journalKind: ["one_line", "activity_log"].includes(journal.journalKind) ? journal.journalKind : "standard",
+      journalKind: reviewJournalKind(journal.reviewPeriod) ||
+        (["one_line", "activity_log"].includes(journal.journalKind) ? journal.journalKind : "standard"),
       journalCategoryId: journal.journalCategoryId || ""
     }));
     db.journalCategories = db.journalCategories.map(category => { const createdAt = category.createdAt || now(); return { id: category.id || id(), type: "journal_category", name: String(category.name || "").trim(), active: category.active !== false, createdAt, updatedAt: category.updatedAt || createdAt, deletedAt: category.deletedAt || null }; }).filter(category => category.name);
@@ -474,6 +497,8 @@
     businessDateKey,
     weekKey,
     monthKey,
+    reviewPeriodFor,
+    reviewJournalKind,
     now,
     id
   };

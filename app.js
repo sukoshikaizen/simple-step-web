@@ -1,10 +1,13 @@
 const LEGACY_KEY="simple-step-db";
 const Data=window.SimpleStepData;
+const ActivityLog=window.SimpleStepActivityLog;
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const uid=Data.id,now=Data.now,dateKey=Data.dateKey;
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let db=Data.createEmptyDatabase(),activeDate=dateKey(),calendarMonth=dateKey().slice(0,7),lastToday=dateKey(),patrolHistoryWeek="",completionDateMode="today",selectedProjectId="",selectedCategoryId="",selectedWishListTab="all",outlookView="week",recurringSourceDraft=null,categoryProjectCollapsed=new Set(),hierarchyExpanded=new Set(),routineCategoryExpanded=new Set();
 const tomorrowTaskPages=new Set();
+let journalView="day";
+const reviewPeriodDates={week:"",month:""};
 const selectionState={today:{active:false,ids:new Set()},capture:{active:false,ids:new Set()},wishlist:{active:false,ids:new Set()}};
 let pendingWishTaskIds=[],pendingProjectItemIds=[];
 const persist=()=>Data.repository.save(db),isLive=x=>!x.deletedAt,taskDate=t=>t.completedAt?.slice(0,10);
@@ -114,50 +117,12 @@ function menuHtml(review=false){return `<div class="menu"><button class="more" d
 function taskHtml(t,{review=false,complete=false}={}){return `<article class="item" data-task-id="${t.id}">${complete?'<button class="complete" data-action="complete" title="完了">✓</button>':""}<div class="item-body"><p class="item-title">${esc(t.title)}</p><div class="meta">${metaFor(t)}</div></div>${menuHtml(review)}</article>`}
 function journalHtml(j){const theme=nameOf("themes",j.themeId,true),category=nameOf("journalCategories",j.journalCategoryId,true),editable=j.journalKind==="one_line";return `<article class="item journal-item ${editable?"one-line-journal-item":""}" data-journal-id="${j.id}"><div><div class="meta"><span>${esc(j.entryDate)}</span><span>${new Date(j.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})}</span>${theme?`<span>テーマ：${esc(theme)}</span>`:""}${category?`<span>ひとこと日記：${esc(category)}</span>`:""}</div>${editable?`<button class="journal-text journal-edit-button" data-action="edit-one-line">${esc(j.text)}</button>`:`<p class="journal-text">${esc(j.text)}</p>`}</div><div class="menu"><button class="more" data-action="menu">•••</button><div class="menu-panel" hidden><button class="danger" data-action="delete-journal">削除する</button></div></div></article>`}
 function recordRow(kind,title,detail=""){return `<article class="daily-record-row"><span class="daily-record-kind">${esc(kind)}</span><div><strong>${esc(title)}</strong>${detail?`<p>${esc(detail)}</p>`:""}</div></article>`}
-function orderedActivityLogs(entries){
- const chronological=[...entries].sort((a,b)=>newestFirst(b,a)||String(a.id||"").localeCompare(String(b.id||"")));
- const byId=new Map(chronological.filter(entry=>entry.id).map(entry=>[entry.id,entry]));
- const children=new Map(),roots=[];
- for(const entry of chronological){
-  const placement=entry.activityLogPlacement,anchor=byId.get(placement?.anchorId);
-  if(!anchor||anchor===entry){
-   roots.push(entry);
-   continue;
-  }
-  if(!children.has(anchor))children.set(anchor,{before:[],after:[]});
-  children.get(anchor)[placement.side==="before"?"before":"after"].push(entry);
- }
- const ordered=[],visited=new Set();
- function visit(entry){
-  if(visited.has(entry))return;
-  visited.add(entry);
-  const branches=children.get(entry);
-  branches?.before.forEach(visit);
-  if(isLive(entry))ordered.push(entry);
-  // The most recent "after" insertion sits closest to its anchor.
-  branches?.after.reverse().forEach(visit);
- }
- // Keep a supplement near the original time even if its anchor was purged.
- const anchorTime=entry=>entry.activityLogPlacement?.anchorTime||entry.createdAt||"";
- roots.sort((a,b)=>anchorTime(a).localeCompare(anchorTime(b))).forEach(visit);
- chronological.forEach(visit);
- return ordered;
-}
 function activityLogsFor(day){
- return orderedActivityLogs(db.journals.filter(entry=>entry.journalKind==="activity_log"&&entry.entryDate===day));
-}
-function activityLogDayStamp(logs){
- return logs.reduce((stamp,entry)=>{
-  const time=entry.activityLogPlacement?.anchorTime||entry.createdAt||"";
-  return time>stamp?time:stamp;
- },"");
-}
-function activityLogTime(entry){
- return new Date(entry.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
+ return ActivityLog.orderDayEntries(db.journals.filter(entry=>ActivityLog.isEntry(entry)&&entry.entryDate===day));
 }
 function activityLogListHtml(logs,previewDay){
  return `<ol class="activity-log-list">${logs.map(entry=>{
-  const time=entry.activityLogPlacement?"追記":activityLogTime(entry);
+  const time=ActivityLog.lineLabel(entry);
   const date=previewDay&&entry.entryDate!==previewDay?new Date(entry.entryDate+"T12:00:00").toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"}):"";
   const label=date?`${date} ${time}`:time;
   return `<li>
@@ -182,19 +147,67 @@ function renderActivityLogs(){
  const copyButton=$("#copyTodayActivityLog");
  copyButton.disabled=!logs.length;
  copyButton.textContent="コピー";
- const recent=newest(db.journals.filter(entry=>isLive(entry)&&entry.journalKind==="activity_log")).slice(0,3).reverse();
+ const recent=newest(db.journals.filter(entry=>isLive(entry)&&ActivityLog.isEntry(entry))).slice(0,3).reverse();
  $("#recentActivityLogs").innerHTML=recent.length?activityLogListHtml(recent,today):"";
 }
-function dailyRecords(day){const rows=[];for(const task of newest(db.tasks.filter(item=>approved(item)&&item.status==="done"&&taskDate(item)===day)))rows.push({order:task.completedAt||day,html:recordRow("完了",task.title,[nameOf("categories",task.categoryId,true),nameOf("projects",task.projectId,true)].filter(Boolean).join("・"))});for(const check of db.themeChecks.filter(item=>isLive(item)&&item.businessDate===day)){const theme=db.themes.find(item=>item.id===check.themeId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("継続",theme?.name||"削除済みの継続テーマ",check.note||"チェックのみ")})}for(const check of db.routineChecks.filter(item=>item.checked&&item.businessDate===day)){const routine=db.routines.find(item=>item.id===check.routineId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("ルーティン",routine?.title||"削除済みのルーティン")})}for(const check of db.patrolChecks.filter(item=>item.checked&&item.businessDate===day)){const place=db.patrolPlaces.find(item=>item.id===check.patrolPlaceId);rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("巡回",place?.name||"削除済みの巡回場所",check.backfilled?"後から記録":"")})}for(const journal of db.journals.filter(item=>isLive(item)&&item.journalKind!=="activity_log"&&item.entryDate===day)){const label=journal.journalKind==="one_line"?"ひとこと日記":"日記";rows.push({order:journal.createdAt||day,html:recordRow(label,journal.text,nameOf("journalCategories",journal.journalCategoryId,true))})}if(day<currentDay()){
- const logs=activityLogsFor(day);
- if(logs.length)rows.push({order:activityLogDayStamp(logs),html:activityLogDayHtml(day,logs)});
+function dailyRecords(day,{includeTodayActivity=false}={}){
+ const rows=[];
+ const tasks=newest(db.tasks.filter(item=>approved(item)&&item.status==="done"&&taskDate(item)===day));
+ for(const task of tasks){
+  const labels=[nameOf("categories",task.categoryId,true),nameOf("projects",task.projectId,true)].filter(Boolean).join("・");
+  rows.push({order:task.completedAt||day,html:recordRow("完了",task.title,labels)});
  }
- return rows.sort((left,right)=>String(right.order).localeCompare(String(left.order)))}
+ for(const check of db.themeChecks.filter(item=>isLive(item)&&item.businessDate===day)){
+  const theme=itemOf("themes",check.themeId);
+  rows.push({
+   order:check.checkedAt||check.createdAt||day,
+   html:recordRow("継続",theme?.name||"削除済みの継続テーマ",check.note||"チェックのみ")
+  });
+ }
+ for(const check of db.routineChecks.filter(item=>item.checked&&item.businessDate===day)){
+  const routine=itemOf("routines",check.routineId);
+  rows.push({order:check.checkedAt||check.createdAt||day,html:recordRow("ルーティン",routine?.title||"削除済みのルーティン")});
+ }
+ for(const check of db.patrolChecks.filter(item=>item.checked&&item.businessDate===day)){
+  const place=itemOf("patrolPlaces",check.patrolPlaceId);
+  rows.push({
+   order:check.checkedAt||check.createdAt||day,
+   html:recordRow("巡回",place?.name||"削除済みの巡回場所",check.backfilled?"後から記録":"")
+  });
+ }
+ const journals=db.journals.filter(entry=>isLive(entry)&&!ActivityLog.isEntry(entry)&&!entry.reviewPeriod&&entry.entryDate===day);
+ for(const entry of journals){
+  const label=entry.journalKind==="one_line"?"ひとこと日記":"日記";
+  rows.push({
+   order:entry.createdAt||day,
+   html:recordRow(label,entry.text,nameOf("journalCategories",entry.journalCategoryId,true))
+  });
+ }
+ if(day<currentDay()||includeTodayActivity&&day===currentDay()){
+  const logs=activityLogsFor(day);
+  if(logs.length)rows.push({order:ActivityLog.dayStamp(logs),html:activityLogDayHtml(day,logs)});
+ }
+ return rows.sort((left,right)=>String(right.order).localeCompare(String(left.order)));
+}
 function dailyRecordsHtml(day){const rows=dailyRecords(day);return rows.length?`<div class="daily-record-list">${rows.map(row=>row.html).join("")}</div>`:"<div class='empty'>この日の記録はありません。</div>"}
 function periodThemeNotesHtml(start,end,themeId=""){const rows=db.themeChecks.filter(check=>isLive(check)&&check.note&&check.businessDate>=start&&check.businessDate<=end&&(!themeId||check.themeId===themeId)).sort((left,right)=>String(right.businessDate).localeCompare(String(left.businessDate)));return rows.length?`<div class="theme-note-history">${rows.map(check=>recordRow(check.businessDate,db.themes.find(theme=>theme.id===check.themeId)?.name||"削除済みの継続テーマ",check.note)).join("")}</div>`:"<div class='empty compact-empty'>この期間の一言メモはありません。</div>"}
 function themeAchievementsHtml(day){const checks=db.themeChecks.filter(check=>isLive(check)&&check.businessDate===day).sort((left,right)=>String(right.checkedAt||right.createdAt).localeCompare(String(left.checkedAt||left.createdAt)));return checks.length?`<div class="theme-note-history">${checks.map(check=>recordRow("継続",db.themes.find(theme=>theme.id===check.themeId)?.name||"削除済みの継続テーマ",check.note||"チェックのみ")).join("")}</div>`:"<div class='empty compact-empty'>この日の継続テーマ成果はありません。</div>"}
-function renderRecordViews(){const journalDay=$("#journalDate")?.value||currentDay(),reviewDay=$("#reviewDate")?.value||activeDate,weekStart=currentWeek(),monthStart=currentMonth()+"-01",monthEnd=dateKey(new Date(Number(currentMonth().slice(0,4)),Number(currentMonth().slice(5,7)),0)),themeId=$("#outlookThemeFilter")?.value||"";$("#journalThemeAchievements").innerHTML=themeAchievementsHtml(journalDay);$("#journalDayRecords").innerHTML=dailyRecordsHtml(journalDay);$("#reviewDayRecords").innerHTML=dailyRecordsHtml(reviewDay);$("#weekThemeNotes").innerHTML=periodThemeNotesHtml(weekStart,addDays(weekStart,6),themeId);$("#monthThemeNotes").innerHTML=periodThemeNotesHtml(monthStart,monthEnd,themeId)}
-function enhanceCalendarRecordCounts(){for(const button of $$("#reviewCalendar [data-date]")){const count=dailyRecords(button.dataset.date).length,small=button.querySelector("small");if(small)small.textContent=count?`記録 ${count}`:""}}
+function renderJournalDayRecords(day){
+ $("#journalThemeAchievements").innerHTML=themeAchievementsHtml(day);
+ $("#reviewDayRecords").innerHTML=dailyRecordsHtml(day);
+}
+function renderRecordViews(){
+ const weekStart=currentWeek(),month=monthRange();
+ const themeId=$("#outlookThemeFilter")?.value||"";
+ $("#weekThemeNotes").innerHTML=periodThemeNotesHtml(weekStart,addDays(weekStart,6),themeId);
+ $("#monthThemeNotes").innerHTML=periodThemeNotesHtml(month.start,month.end,themeId);
+}
+function enhanceCalendarRecordCounts(){
+ for(const button of $$("#reviewCalendar [data-date]")){
+  const count=dailyRecords(button.dataset.date).length,small=button.querySelector("small");
+  if(small)small.textContent=count?`記録 ${count}`:"";
+ }
+}
 function periodActions(task){const weekNext=isNextWeek(task),monthNext=isNextMonth(task);return `<button class="period-check ${isThisWeek(task)?"active":weekNext?"next-period":""}" data-action="star" data-period="week" title="${weekNext?"来週":isThisWeek(task)?"今週（次は来週）":"今週"}" aria-label="週の予定：${weekNext?"来週":isThisWeek(task)?"今週":"指定なし"}">${weekNext?"W+":"W"}</button><button class="period-check ${isThisMonth(task)?"active":monthNext?"next-period":""}" data-action="star" data-period="month" title="${monthNext?"来月":isThisMonth(task)?"今月（次は来月）":"今月"}" aria-label="月の予定：${monthNext?"来月":isThisMonth(task)?"今月":"指定なし"}">${monthNext?"M+":"M"}</button>`}
 function taskActions(task){const today=task.todayDate===currentDay(),tomorrow=task.todayDate===tomorrowDay();return `<div class="button-row">${periodActions(task)}<button class="star ${today?"active":tomorrow?"next-day":""}" data-action="star" data-period="today" title="${tomorrow?"明日":today?"今日（次は明日）":"今日"}" aria-label="日の予定：${tomorrow?"明日":today?"今日":"指定なし"}">${tomorrow?"★+":today?"★":"☆"}</button>${menuHtml()}</div>`}
 function openTaskRow(t){return `<article class="item" data-task-id="${t.id}"><button class="complete" data-action="complete" title="完了">✓</button><div class="item-body"><button class="task-title-button" data-action="edit-task">${esc(t.title)}</button><div class="meta">${metaFor(t)}</div></div>${taskActions(t)}</article>`}
@@ -277,8 +290,8 @@ function journalCategoryOptions(selected=""){return liveJournalCategories().map(
 function recentJournalEntries(today){
  const entries=[],logsByDay=new Map();
  for(const entry of db.journals){
-  if(entry.journalKind!=="activity_log"){
-   if(isLive(entry))entries.push(entry);
+  if(!ActivityLog.isEntry(entry)){
+   if(isLive(entry)&&!entry.reviewPeriod)entries.push(entry);
    continue;
   }
   if(entry.entryDate>=today)continue;
@@ -286,8 +299,8 @@ function recentJournalEntries(today){
   logsByDay.get(entry.entryDate).push(entry);
  }
  for(const [day,allLogs] of logsByDay){
-  const logs=orderedActivityLogs(allLogs);
-  if(logs.length)entries.push({day,logs,createdAt:activityLogDayStamp(logs)});
+  const logs=ActivityLog.orderDayEntries(allLogs);
+  if(logs.length)entries.push({day,logs,createdAt:ActivityLog.dayStamp(logs)});
  }
  return newest(entries).slice(0,50);
 }
@@ -303,8 +316,133 @@ function renderJournals(){
 function monthRange(offset=0){const base=new Date(currentDay()+"T12:00:00");base.setDate(1);base.setMonth(base.getMonth()+offset);const start=dateKey(base),last=new Date(base);last.setMonth(last.getMonth()+1);last.setDate(0);return {start,end:dateKey(last)}}
 function oneLineReviewRange(period){if(period==="day")return {start:activeDate,end:activeDate,label:`${activeDate}（カレンダーで選んだ日）`};if(period==="week"){const start=currentWeek();return {start,end:addDays(start,6),label:`今週 ${start}〜${addDays(start,6)}`}}if(period==="last-week"){const start=addDays(currentWeek(),-7);return {start,end:addDays(start,6),label:`先週 ${start}〜${addDays(start,6)}`}}if(period==="last-month"){const range=monthRange(-1);return {...range,label:`先月 ${range.start.slice(0,7)}`}}if(period==="three-months")return {start:addDays(currentDay(),-89),end:currentDay(),label:`過去3か月 ${addDays(currentDay(),-89)}〜${currentDay()}`};if(period==="year")return {start:currentDay().slice(0,4)+"-01-01",end:currentDay(),label:`${currentDay().slice(0,4)}年`};if(period==="all")return {start:"0000-01-01",end:"9999-12-31",label:"全期間"};const range=monthRange();return {...range,label:`今月 ${range.start.slice(0,7)}`}}
 function renderOneLineReview(){const themeSelect=$("#reviewOneLineThemeFilter"),periodSelect=$("#reviewOneLinePeriod");if(!themeSelect||!periodSelect)return;const selectedTheme=themeSelect.value,categories=[...db.journalCategories].filter(category=>isLive(category)||db.journals.some(journal=>isLive(journal)&&journal.journalKind==="one_line"&&journal.journalCategoryId===category.id)).sort(displayOrder);themeSelect.innerHTML='<option value="">すべてのテーマ</option>'+categories.map(category=>`<option value="${category.id}">${esc(category.name)}${category.deletedAt||category.active===false?"（終了）":""}</option>`).join("");themeSelect.value=categories.some(category=>category.id===selectedTheme)?selectedTheme:"";const range=oneLineReviewRange(periodSelect.value||"month"),rows=db.journals.filter(journal=>isLive(journal)&&journal.journalKind==="one_line"&&journal.entryDate>=range.start&&journal.entryDate<=range.end&&(!themeSelect.value||journal.journalCategoryId===themeSelect.value)).sort((left,right)=>String(right.entryDate+right.createdAt).localeCompare(String(left.entryDate+left.createdAt))),ids=[...new Set(rows.map(journal=>journal.journalCategoryId))],groups=ids.map(id=>({id,name:nameOf("journalCategories",id,true)||"テーマなし",rows:rows.filter(journal=>journal.journalCategoryId===id)}));$("#reviewOneLineRangeLabel").textContent=range.label;$("#reviewOneLineCount").textContent=rows.length+"件";$("#reviewOneLineJournals").innerHTML=groups.length?groups.map(group=>`<section class="one-line-review-group"><h3>${esc(group.name)}</h3><div class="stack">${group.rows.map(journalHtml).join("")}</div></section>`).join(""):"<div class='empty'>この条件のひとこと日記はありません。</div>"}
-function renderCalendar(){const [y,m]=calendarMonth.split("-").map(Number),first=new Date(y,m-1,1),days=new Date(y,m,0).getDate(),start=db.settings.weekStartsOn||0,names=["日","月","火","水","木","金","土"];$(".calendar-weekdays").innerHTML=Array.from({length:7},(_,i)=>`<span>${names[(start+i)%7]}</span>`).join("");$("#calendarTitle").textContent=`${y}年${m}月`;let html="";for(let i=0;i<(first.getDay()-start+7)%7;i++)html+='<span class="calendar-blank"></span>';for(let day=1;day<=days;day++){const key=`${calendarMonth}-${String(day).padStart(2,"0")}`,done=db.tasks.filter(t=>approved(t)&&t.status==="done"&&taskDate(t)===key).length,notes=db.journals.filter(j=>isLive(j)&&j.journalKind!=="activity_log"&&j.entryDate===key).length;html+=`<button class="calendar-day ${key===activeDate?"selected":""} ${key===currentDay()?"today":""}" data-date="${key}"><strong>${day}</strong><small>${done?"✓"+done:""} ${notes?"日"+notes:""}</small></button>`}$("#reviewCalendar").innerHTML=html}
-function renderReview(){activeDate=$("#reviewDate").value||activeDate;$("#reviewDate").value=activeDate;calendarMonth=activeDate.slice(0,7);renderCalendar();renderOneLineReview()}
+function renderCalendar(){const [y,m]=calendarMonth.split("-").map(Number),first=new Date(y,m-1,1),days=new Date(y,m,0).getDate(),start=db.settings.weekStartsOn||0,names=["日","月","火","水","木","金","土"];$(".calendar-weekdays").innerHTML=Array.from({length:7},(_,i)=>`<span>${names[(start+i)%7]}</span>`).join("");$("#calendarTitle").textContent=`${y}年${m}月`;let html="";for(let i=0;i<(first.getDay()-start+7)%7;i++)html+='<span class="calendar-blank"></span>';for(let day=1;day<=days;day++){const key=`${calendarMonth}-${String(day).padStart(2,"0")}`,done=db.tasks.filter(t=>approved(t)&&t.status==="done"&&taskDate(t)===key).length,notes=db.journals.filter(j=>isLive(j)&&!ActivityLog.isEntry(j)&&j.entryDate===key).length;html+=`<button class="calendar-day ${key===activeDate?"selected":""} ${key===currentDay()?"today":""}" data-date="${key}"><strong>${day}</strong><small>${done?"✓"+done:""} ${notes?"日"+notes:""}</small></button>`}$("#reviewCalendar").innerHTML=html}
+function renderReview(){
+ const dayView=journalView==="day";
+ $("#journalDayView").hidden=!dayView;
+ $("#journalPeriodView").hidden=dayView;
+ $$("[data-journal-view]").forEach(button=>{
+  const selected=button.dataset.journalView===journalView;
+  button.classList.toggle("active",selected);
+  button.setAttribute("aria-pressed",String(selected));
+ });
+ if(!dayView){
+  renderPeriodReview();
+  return;
+ }
+ const today=currentDay();
+ activeDate=$("#reviewDate").value||activeDate;
+ $("#reviewDate").value=activeDate;
+ $("#journalActivityCapture").hidden=activeDate!==today;
+ calendarMonth=activeDate.slice(0,7);
+ renderCalendar();
+ renderOneLineReview();
+ enhanceCalendarRecordCounts();
+ renderJournalDayRecords(activeDate);
+}
+
+function selectedReviewPeriod(){
+ return Data.reviewPeriodFor(journalView,reviewPeriodDates[journalView]||currentDay(),db.settings.weekStartsOn);
+}
+function periodReviewLabel(period){
+ if(period.unit==="month")return `${Number(period.start.slice(0,4))}年${Number(period.start.slice(5,7))}月`;
+ return `${period.start} 〜 ${period.end}`;
+}
+function periodReviews(period,unit=period.unit){
+ return newest(db.journals.filter(entry=>{
+  const saved=entry.reviewPeriod;
+  if(!isLive(entry)||saved?.unit!==unit)return false;
+  if(period.unit==="month"&&unit==="week")return saved.start<=period.end&&saved.end>=period.start;
+  // Saved weeks keep their original range when the week-start setting changes.
+  return saved.start>=period.start&&saved.start<=period.end;
+ }));
+}
+function periodReviewStats(period){
+ const within=day=>day&&day>=period.start&&day<=period.end;
+ const tasks=db.tasks.filter(task=>approved(task)&&task.status==="done"&&within(taskDate(task)));
+ const daysByTheme=new Map();
+ for(const check of db.themeChecks){
+  if(!isLive(check)||!within(check.businessDate))continue;
+  if(!daysByTheme.has(check.themeId))daysByTheme.set(check.themeId,new Set());
+  daysByTheme.get(check.themeId).add(check.businessDate);
+ }
+ const themes=[];
+ for(const [id,days] of daysByTheme){
+  themes.push({ theme:itemOf("themes",id), days:days.size });
+ }
+ return {tasks,themes};
+}
+function reviewBreakdownHtml(stats){
+ const categories=new Map();
+ function add(item,tasks,themeDays){
+  const project=item?.projectId?itemOf("projects",item.projectId):null;
+  const categoryId=item?.categoryId||project?.categoryId||"";
+  if(!categories.has(categoryId))categories.set(categoryId,new Map());
+  const projects=categories.get(categoryId),projectId=item?.projectId||"";
+  if(!projects.has(projectId))projects.set(projectId,{tasks:0,themeDays:0});
+  const counts=projects.get(projectId);
+  counts.tasks+=tasks;
+  counts.themeDays+=themeDays;
+ }
+ stats.tasks.forEach(task=>add(task,1,0));
+ stats.themes.forEach(({theme,days})=>add(theme,0,days));
+ if(!categories.size)return '<p class="meta">この月の実績はまだありません。</p>';
+ return [...categories].map(([categoryId,projects])=>{
+  const category=nameOf("categories",categoryId,true)||"カテゴリなし";
+  const rows=[...projects].map(([projectId,count])=>`<li><strong>${esc(nameOf("projects",projectId,true)||"プロジェクトなし")}</strong><span>完了 ${count.tasks}件 · 継続テーマ 延べ${count.themeDays}日</span></li>`).join("");
+  return `<div class="period-review-breakdown"><h4>${esc(category)}</h4><ul>${rows}</ul></div>`;
+ }).join("");
+}
+function periodReviewCards(entries,showWeekLink=false){
+ if(!entries.length)return '<div class="empty compact-empty">この期間の振り返りはまだありません。</div>';
+ return entries.map(entry=>`<article class="card period-review-note">
+  <div class="section-title">
+   <div><strong>${esc(periodReviewLabel(entry.reviewPeriod))}</strong>
+    <p class="period-review-meta">記入 ${esc(dateKey(entry.createdAt))}</p></div>
+   <div class="button-row period-review-note-actions">
+    ${showWeekLink?`<button type="button" class="secondary-button" data-open-review-week="${esc(entry.reviewPeriod.start)}">週を開く</button>`:""}
+    <button type="button" class="secondary-button" data-edit-period-review="${esc(entry.id)}">編集</button>
+   </div>
+  </div>
+  <p class="journal-text">${esc(entry.text)}</p>
+ </article>`).join("");
+}
+function renderPeriodReview(){
+ const period=selectedReviewPeriod(),today=currentDay(),week=period.unit==="week";
+ $("#reviewCurrentPeriod").textContent=week?"今週":"今月";
+ $("#reviewPreviousPeriod").textContent=week?"先週":"先月";
+ $("#reviewPeriodForward").disabled=period.end>=today;
+ $("#reviewPeriodTitle").textContent=periodReviewLabel(period);
+ $("#periodNotesHeading").textContent=week?"週の振り返り":"月の振り返り";
+ $("#journalPeriodNotes").innerHTML=periodReviewCards(periodReviews(period));
+
+ const stats=periodReviewStats(period);
+ const themeRows=stats.themes.map(({theme,days})=>`<li><strong>${esc(theme?.name||"削除済みの継続テーマ")}</strong><span>${days}日</span></li>`).join("");
+ const focuses=week?[]:db.monthlyFocuses.filter(focus=>isLive(focus)&&focus.monthKey===period.start.slice(0,7));
+ const context=week
+  ?`<h3>継続テーマ</h3>${themeRows?`<ul class="period-review-list">${themeRows}</ul>`:'<p class="meta">この週の継続テーマの記録はまだありません。</p>'}`
+  :`<h3>月のフォーカス</h3>${focuses.length?`<ul>${focuses.map(focus=>`<li><strong>${esc(focusTargetName(focus)||"削除済みの対象")}</strong>${focus.intention?`<p>${esc(focus.intention)}</p>`:""}</li>`).join("")}</ul>`:'<p class="meta">この月のフォーカスは設定されていません。</p>'}
+    <h3>カテゴリ・プロジェクトごとの実績</h3>${reviewBreakdownHtml(stats)}`;
+ $("#journalPeriodSummary").innerHTML=`<section class="card period-review-summary"><h2>この期間の実績</h2><p>完了タスク <strong>${stats.tasks.length}件</strong></p>${context}</section>`;
+
+ const details=$("#journalPeriodDetails");
+ if(!week){
+  details.innerHTML=`<section class="task-section"><div class="section-title"><h2>この月に重なる週の振り返り</h2></div>
+   <div class="stack">${periodReviewCards(periodReviews(period,"week"),true)}</div></section>`;
+  return;
+ }
+ const openDates=new Set([...details.querySelectorAll("details[open]")].map(item=>item.dataset.day));
+ const days=[];
+ for(let day=period.start;day<=period.end&&day<=today;day=addDays(day,1)){
+  const rows=dailyRecords(day,{includeTodayActivity:true});
+  days.push(`<details class="period-review-day card" data-day="${day}"${openDates.has(day)?" open":""}>
+    <summary>${esc(new Date(day+"T12:00:00").toLocaleDateString("ja-JP",{month:"short",day:"numeric",weekday:"short"}))} <span class="count">${rows.length}件</span></summary>
+    <div class="daily-record-list">${rows.map(row=>row.html).join("")||'<p class="meta">この日の記録はありません。</p>'}
+    <button type="button" class="secondary-button" data-open-journal-day="${day}">日記を開く</button></div>
+   </details>`);
+ }
+ details.innerHTML=`<section class="task-section"><div class="section-title"><h2>日ごとの記録</h2></div><div class="stack">${days.join("")}</div></section>`;
+}
 function renderProjects(){for(const kind of ["categories","projects"]){const singular=kind==="categories"?"category":"project";$("#"+singular+"List").innerHTML=db[kind].filter(isLive).map(x=>`<span class="chip">${esc(x.name)}<button data-action="rename-class" data-kind="${kind}" data-id="${x.id}" title="名前を変更">✎</button><button data-action="delete-class" data-kind="${kind}" data-id="${x.id}" title="解除して削除">×</button></span>`).join("")||"<span class='meta'>まだありません</span>"}const currentCategory=$("#themeCategory")?.value||"",currentProject=$("#themeProject")?.value||"";$("#themeCategory").innerHTML=options("categories",currentCategory);$("#themeProject").innerHTML=projectOptions(currentCategory,currentProject);const frequencyLabels={daily:"毎日",weekdays:"曜日指定",weekly:"週に数回",focus:"フォーカス中",manual:"手動"};$("#themeList").innerHTML=db.themes.filter(isLive).map(t=>{const checks=db.themeChecks.filter(check=>isLive(check)&&check.themeId===t.id).sort((a,b)=>b.businessDate.localeCompare(a.businessDate)),last=checks[0],context=themeContext(t);return `<article class="theme-admin-row theme-card ${t.active?"":"ended"}" data-theme-id="${t.id}"><button class="theme-card-open" data-action="edit-theme" data-id="${t.id}"><strong>${esc(t.name)}</strong><small>${[...context,frequencyLabels[t.frequency],last?"最終 "+last.businessDate:"記録なし",t.active?"":"終了中"].filter(Boolean).map(esc).join("・")}</small>${t.description?`<span>${esc(t.description)}</span>`:""}</button><button class="secondary-button compact-button" data-action="edit-theme" data-id="${t.id}">カードを開く</button></article>`}).join("")||"<div class='empty'>まだありません。</div>";const tasks=db.tasks.filter(t=>approved(t)&&t.status!=="done");$("#classificationCount").textContent=tasks.length+"件";$("#classificationTasks").innerHTML=tasks.length?tasks.map(t=>`<article class="classification-card card" data-task-id="${t.id}"><p class="item-title">${esc(t.title)}</p><div class="two-columns"><label>カテゴリ<select data-field="categoryId">${options("categories",t.categoryId)}</select></label><label>プロジェクト<select data-field="projectId">${projectOptions(t.categoryId,t.projectId)}</select></label></div></article>`).join(""):"<div class='empty'>整理する未完了タスクはありません。</div>"}
 function renderRecurringRules(){const rows=db.recurringRules.filter(isLive);const labels={daily:"毎日",weekly:"毎週",monthly:"毎月",interval:"日ごと"};$("#recurringRuleList").innerHTML=rows.length?rows.map(rule=>{let schedule=labels[rule.frequency];if(rule.frequency==="weekly")schedule+=`（${rule.daysOfWeek.map(day=>"日月火水木金土"[day]).join("・")}）`;if(rule.frequency==="monthly")schedule+=` ${rule.dayOfMonth}日`;if(rule.frequency==="interval")schedule=`${rule.interval}日ごと`;const context=[nameOf("categories",rule.categoryId,true),nameOf("projects",rule.projectId,true)].filter(Boolean);return `<article class="item" data-rule-id="${rule.id}"><div class="item-body"><p class="item-title">${esc(rule.title)}</p><div class="meta"><span>${schedule}</span><span>${rule.startDate}から</span>${context.map(value=>`<span>${esc(value)}</span>`).join("")}${rule.active?"":"<span>停止中</span>"}</div></div><div class="button-row"><button class="more" data-action="edit-recurring">編集</button><button class="secondary-button" data-action="toggle-recurring">${rule.active?"停止":"再開"}</button></div></article>`}).join(""):"<div class='empty'>繰り返し設定はありません。</div>"}
 function recurrenceLabel(task){const recurrence=task.pendingRecurrence||db.recurringRules.find(item=>isLive(item)&&item.id===task.recurrenceRuleId);if(!recurrence)return "";const frequency={daily:"毎日",weekly:"毎週",monthly:"毎月",interval:`${recurrence.interval||1}日ごと`}[recurrence.frequency]||"繰り返し";return `繰り返し：${frequency}`}
@@ -314,7 +452,7 @@ function pendingChangeHtml(c){const task=db.tasks.find(t=>t.id===c.taskId),label
 function renderPending(){const tasks=db.tasks.filter(t=>isLive(t)&&t.approvalStatus==="pending"),changes=db.aiChanges.filter(c=>c.status==="pending");$("#inboxBadge").hidden=!(tasks.length+changes.length);$("#inboxBadge").textContent=tasks.length+changes.length;$("#approveAll").disabled=!(tasks.length+changes.length);$("#pendingItems").innerHTML=tasks.length+changes.length?[...tasks.map(pendingTaskHtml),...changes.map(pendingChangeHtml)].join(""):"<div class='empty'>未承認の項目はありません。</div>"}
 function approvePendingTask(task){let rule=null;if(task.pendingRecurrence){rule=Data.normalizeRecurringRule({id:uid(),title:task.title,description:task.description,categoryId:task.categoryId,projectId:task.projectId,priority:task.priority,estimateMinutes:task.estimateMinutes,...task.pendingRecurrence,approvalStatus:"approved",source:"ai",updatedBy:"user",createdAt:now(),updatedAt:now()});db.recurringRules.push(rule)}trackTaskPlanChange(task,currentDay());Data.updateTask(task,{approvalStatus:"approved",todayDate:currentDay(),recurrenceRuleId:rule?.id||task.recurrenceRuleId,occurrenceDate:rule?currentDay():task.occurrenceDate,pendingRecurrence:null},"user");Data.generateDueTasks(db,currentDay())}
 function rejectPendingTask(task){Data.updateTask(task,{deletedAt:now(),pendingRecurrence:null},"user")}
-function renderDeleted(){const rows=[...db.tasks.filter(x=>x.deletedAt).map(x=>({...x,kind:"task",label:x.title,kindLabel:x.recordKind==="wish"?"Wish":"タスク"})),...db.journals.filter(x=>x.deletedAt).map(x=>({...x,kind:"journal",label:x.text,kindLabel:x.journalKind==="activity_log"?"行動ログ":"日記"})),...db.contextNotes.filter(x=>x.deletedAt).map(x=>({...x,kind:"contextNote",label:x.text,kindLabel:"メモ"}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));$("#deletedItems").innerHTML=rows.length?rows.map(x=>`<article class="item" data-id="${x.id}" data-kind="${x.kind}"><div class="item-body"><p class="item-title">${esc(x.label)}</p><div class="meta"><span>${x.kindLabel}</span></div></div><div class="button-row"><button class="secondary-button" data-action="restore">復元</button><button class="more danger" data-action="purge">完全削除</button></div></article>`).join(""):"<div class='empty'>削除済みの記録はありません。</div>";$("#purgeAllDeleted").disabled=!rows.length}
+function renderDeleted(){const rows=[...db.tasks.filter(x=>x.deletedAt).map(x=>({...x,kind:"task",label:x.title,kindLabel:x.recordKind==="wish"?"Wish":"タスク"})),...db.journals.filter(x=>x.deletedAt).map(x=>({...x,kind:"journal",label:x.text,kindLabel:ActivityLog.isEntry(x)?"行動ログ":x.reviewPeriod?"振り返り":"日記"})),...db.contextNotes.filter(x=>x.deletedAt).map(x=>({...x,kind:"contextNote",label:x.text,kindLabel:"メモ"}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));$("#deletedItems").innerHTML=rows.length?rows.map(x=>`<article class="item" data-id="${x.id}" data-kind="${x.kind}"><div class="item-body"><p class="item-title">${esc(x.label)}</p><div class="meta"><span>${x.kindLabel}</span></div></div><div class="button-row"><button class="secondary-button" data-action="restore">復元</button><button class="more danger" data-action="purge">完全削除</button></div></article>`).join(""):"<div class='empty'>削除済みの記録はありません。</div>";$("#purgeAllDeleted").disabled=!rows.length}
 function orderButtons(kind,item,index,total){return `<div class="order-buttons"><button type="button" class="more" data-action="move-display-up" data-kind="${kind}" data-id="${item.id}" ${index===0?"disabled":""} aria-label="上へ">↑</button><button type="button" class="more" data-action="move-display-down" data-kind="${kind}" data-id="${item.id}" ${index===total-1?"disabled":""} aria-label="下へ">↓</button></div>`}
 function renderClassificationOrderSettings(){const root=$("#classificationOrderSettings");if(!root)return;const categories=orderedCategories(),categoryRows=categories.map((category,index)=>{const projects=orderedProjects(category.id);return `<section class="classification-order-group"><div class="classification-order-row category-order-row"><strong>${esc(category.name)}</strong>${orderButtons("categories",category,index,categories.length)}</div>${projects.length?`<div class="project-order-list">${projects.map((project,projectIndex)=>`<div class="classification-order-row"><span>${esc(project.name)}</span>${orderButtons("projects",project,projectIndex,projects.length)}</div>`).join("")}</div>`:'<small>所属プロジェクトなし</small>'}</section>`}).join(""),uncategorized=orderedProjects("");root.innerHTML=`<h3>カテゴリ</h3>${categoryRows||'<div class="empty compact-empty">カテゴリはありません。</div>'}<section class="classification-order-group"><div class="classification-order-row category-order-row"><strong>カテゴリなし</strong></div>${uncategorized.length?`<div class="project-order-list">${uncategorized.map((project,index)=>`<div class="classification-order-row"><span>${esc(project.name)}</span>${orderButtons("projects",project,index,uncategorized.length)}</div>`).join("")}</div>`:'<small>所属プロジェクトなし</small>'}</section>`}
 function renderSettings(){$("#weekStartsOn").value=String(db.settings.weekStartsOn);$("#dayRolloverTime").value=db.settings.dayRolloverTime;renderClassificationOrderSettings()}
@@ -352,7 +490,45 @@ function renderRoutines(){const targetDay=modeDay(),yesterday=completionDateMode
 function renderRoutineCategoryPicker(){const select=$("#routineCategorySelect"),add=$("#routineCategoryAdd");if(!select)return;const used=new Set(db.routines.filter(r=>isLive(r)&&r.itemType==="category").map(r=>r.categoryId)),available=newest(db.categories.filter(c=>isLive(c)&&!used.has(c.id)));select.innerHTML=available.length?available.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join(""):'<option value="">追加できるカテゴリはありません</option>';add.disabled=!available.length;for(const row of $$("#routineManageList [data-routine-id]")){const routine=db.routines.find(r=>r.id===row.dataset.routineId);if(!routine||routine.itemType!=="category")continue;row.querySelector(".item-title").textContent=routineLabel(routine);row.querySelector('[data-action="edit-routine"]')?.remove()}}
 function renderRoutineExecution(){const view=$("#routineExecuteView");if(!view)return;const active=db.routines.filter(r=>isLive(r)&&r.active),hasPlan=active.some(r=>Number.isInteger(r.dailyOrder)),yesterday=completionDateMode==="yesterday",execution=yesterday?[...active].sort((a,b)=>a.idealOrder-b.idealOrder):todayExecution(),done=execution.filter(routineCompleted).length;view.innerHTML=`<div class="section-title"><div><h2>${yesterday?`昨日（${modeDay()}）の実行記録`:"今日の実行順"}</h2><small>${yesterday?"理想の順番で表示します。チェックのみ昨日分として保存します。":hasPlan?"今日指定した順番です。":"理想の順番を表示しています。"}</small></div><span class="count">${done}/${execution.length} 完了</span></div><div class="routine-execute-list">${execution.length?execution.map((r,index)=>`<article class="routine-execute-wrap"><button class="routine-execute-card card ${routineCompleted(r)?"completed":""}" data-action="complete-routine" data-routine-id="${r.id}"><span class="routine-number">${yesterday?index+1:r.dailyOrder||index+1}</span><span><strong>${esc(routineLabel(r))}</strong>${r.description?`<small>${esc(r.description)}</small>`:""}</span><span class="routine-complete-mark">${routineCompleted(r)?"✓ 完了":"タップで完了"}</span></button>${r.itemType==="category"?routineCategoryContent(r):""}</article>`).join(""):'<div class="empty">今日実行するルーティンはありません。</div>'}</div>`;const clear=$("#routineTodayView [data-action='clear-routine-plan']");if(clear)clear.disabled=!hasPlan}
 function showRoutineView(view="execute"){$("#routineTodayView").hidden=view!=="today";$("#routineExecuteView").hidden=view!=="execute";$("#routineManageView").hidden=view!=="manage";$$('[data-routine-view]').forEach(item=>item.classList.toggle("active",item.dataset.routineView===view))}
-function renderAll(){sortRecordsNewest();moveTaskSaveButtonToTop();setupProjectViews();setupRoutinePage();setupHierarchyManagement();setupManageAccordions();setupCompletionModeControls();setupSelectionModeControls();setupPageModeDocks();reconcileRoutines();renderTasks();renderWishlist();renderQuickCaptureForms();renderPeriodTasks();renderJournals();renderReview();enhanceCalendarRecordCounts();renderRecordViews();renderProjects();groupThemeAdminList();renderRecurringRules();enhanceRecurringDeletion();renderHierarchyTree();enhanceProjectAssignmentControls();renderHierarchyManagement();renderRoutines();renderRoutineExecution();renderRoutineCategoryPicker();renderTodayOverview();renderPatrol();renderPatrolManage();renderPending();renderDeleted();renderSettings();renderCompletionMode();renderSelectionModes()}
+function renderAll(){
+ sortRecordsNewest();
+ moveTaskSaveButtonToTop();
+ setupProjectViews();
+ setupRoutinePage();
+ setupHierarchyManagement();
+ setupManageAccordions();
+ setupCompletionModeControls();
+ setupSelectionModeControls();
+ setupPageModeDocks();
+
+ reconcileRoutines();
+ renderTasks();
+ renderWishlist();
+ renderQuickCaptureForms();
+ renderPeriodTasks();
+ renderJournals();
+ renderReview();
+ renderRecordViews();
+
+ renderProjects();
+ groupThemeAdminList();
+ renderRecurringRules();
+ enhanceRecurringDeletion();
+ renderHierarchyTree();
+ enhanceProjectAssignmentControls();
+ renderHierarchyManagement();
+ renderRoutines();
+ renderRoutineExecution();
+ renderRoutineCategoryPicker();
+ renderTodayOverview();
+ renderPatrol();
+ renderPatrolManage();
+ renderPending();
+ renderDeleted();
+ renderSettings();
+ renderCompletionMode();
+ renderSelectionModes();
+}
 async function addTask(value,source="manual",approvalStatus="approved",requestId=""){if(requestId&&db.importHistory.some(x=>x.requestId===requestId))return null;const task=Data.createTask({...value,source,approvalStatus,requestId,updatedBy:source==="ai"?"ai":"user"});db.tasks.push(task);if(task.todayDate)rememberTaskPlan(task.id,task.todayDate);if(requestId)db.importHistory.push({requestId,receivedAt:now()});await persist();return task}
 async function actTask(target,action){const row=target.closest("[data-task-id]"),task=db.tasks.find(x=>x.id===row?.dataset.taskId);if(!task)return;const changes={},period=target.dataset.period;if(action==="star"&&period==="today"){changes.todayDate=task.todayDate===currentDay()?tomorrowDay():task.todayDate===tomorrowDay()?null:currentDay();trackTaskPlanChange(task,changes.todayDate)}if(action==="star"&&period==="week")changes.weekStatusKey=isThisWeek(task)?nextWeekKey():isNextWeek(task)?null:currentWeek();if(action==="star"&&period==="month")changes.monthStatusKey=isThisMonth(task)?nextMonthKey():isNextMonth(task)?null:currentMonth();if(action==="complete"){const backdate=completionDateMode==="yesterday"&&Boolean(target.closest("#today,#capture")),completionDay=backdate?addDays(currentDay(),-1):currentDay();trackTaskPlanChange(task,null,{keepPrevious:task.todayDate===completionDay});Object.assign(changes,{status:"done",completedAt:backdate?completionDay+"T12:00:00.000Z":now(),todayDate:null})}if(action==="delete"){trackTaskPlanChange(task,null);changes.deletedAt=now()}if(action==="change-date"){const value=prompt("正しい完了日（YYYY-MM-DD）",taskDate(task));if(value&&/^\d{4}-\d{2}-\d{2}$/.test(value))changes.completedAt=value+"T12:00:00.000Z"}Data.updateTask(task,changes,"user");await persist();renderAll()}
 function ensureName(kind,name){if(!name)return"";let item=db[kind].find(x=>isLive(x)&&x.name.toLowerCase()===name.trim().toLowerCase());if(!item){item={id:uid(),name:name.trim(),displayOrder:Math.max(0,...db[kind].filter(isLive).map(x=>x.displayOrder||0))+1,createdAt:now(),deletedAt:null};if(kind==="projects")item.categoryId="";db[kind].push(item)}return item.id}
@@ -406,7 +582,7 @@ function newActivityLog(text,entryDate){
   createdAt,updatedAt:createdAt,deletedAt:null,source:"manual"
  };
 }
-async function saveNewActivityLog(entry){
+async function saveNewJournalEntry(entry){
  const submittedDb=db;
  const alreadyPresent=submittedDb.journals.some(journal=>journal.id===entry.id);
  if(!alreadyPresent)submittedDb.journals.push(entry);
@@ -417,6 +593,20 @@ async function saveNewActivityLog(entry){
   throw error;
  }
  if(db!==submittedDb&&!db.journals.some(journal=>journal.id===entry.id))db.journals.push(entry);
+}
+async function saveJournalChanges(entry,changes){
+ const previous=Object.fromEntries(Object.keys(changes).map(key=>[key,entry[key]]));
+ Object.assign(entry,changes);
+ try{
+  await persist();
+ }catch(error){
+  Object.assign(entry,previous);
+  throw error;
+ }
+ const refreshed=itemOf("journals",entry.id);
+ if(refreshed&&refreshed!==entry&&(refreshed.updatedAt||refreshed.createdAt)<=changes.updatedAt){
+  Object.assign(refreshed,changes);
+ }
 }
 function setupActivityLogForm(form){
  const input=form.querySelector("input"),button=form.querySelector('button[type="submit"]');
@@ -432,7 +622,7 @@ function setupActivityLogForm(form){
   input.readOnly=true;
   status.textContent="";
   try{
-   await saveNewActivityLog(pendingEntry);
+   await saveNewJournalEntry(pendingEntry);
   }catch(error){
    status.textContent="保存を確認できませんでした。もう一度「追加」を押してください。";
    console.error("Activity log save failed",error);
@@ -456,7 +646,7 @@ function setupActivityLogEditor(){
  const placementControls=$("#activityLogPlacementControls"),insertBefore=$("#insertActivityLogBefore"),insertAfter=$("#insertActivityLogAfter");
  const controls=[textField,...form.querySelectorAll("button")];
  let entryId="",saving=false,placement="",pendingEntry=null;
- const findEntry=id=>db.journals.find(entry=>entry.id===id&&entry.journalKind==="activity_log");
+ const findEntry=id=>db.journals.find(entry=>entry.id===id&&ActivityLog.isEntry(entry));
 
  document.body.addEventListener("click",event=>{
   const button=event.target.closest('[data-action="edit-activity-log"]');
@@ -470,9 +660,9 @@ function setupActivityLogEditor(){
   heading.textContent="行動ログを編集";
   submit.textContent="保存";
   deleteButton.hidden=false;
-  placementControls.hidden=!button.closest("#journal,#review");
+  placementControls.hidden=!button.closest("#journal");
   textField.value=entry.text;
-  timestamp.textContent=`記録時刻 ${dateKey(entry.createdAt)} ${activityLogTime(entry)}`;
+  timestamp.textContent=`記録時刻 ${dateKey(entry.createdAt)} ${ActivityLog.recordedTime(entry)}`;
   status.textContent="";
   dialog.showModal();
  });
@@ -489,6 +679,17 @@ function setupActivityLogEditor(){
   textField.value="";
   status.textContent="";
   textField.focus();
+ }
+
+ async function saveInsertion(anchor,text){
+  if(pendingEntry?.text!==text){
+   pendingEntry=newActivityLog(text,anchor.entryDate);
+   pendingEntry.activityLogPlacement={
+    anchorId:anchor.id,side:placement,
+    anchorTime:anchor.activityLogPlacement?.anchorTime||anchor.createdAt
+   };
+  }
+  await saveNewJournalEntry(pendingEntry);
  }
 
  async function saveEntry(remove=false){
@@ -509,27 +710,18 @@ function setupActivityLogEditor(){
    dialog.close();
    return;
   }
-  const stamp=now();
-  const changes=placement?null:remove?{deletedAt:stamp,updatedAt:stamp}:{text,updatedAt:stamp};
-  const previous={};
-  if(changes){
-   for(const key of Object.keys(changes))previous[key]=entry[key];
-   Object.assign(entry,changes);
-  }else if(pendingEntry?.text!==text){
-   pendingEntry=newActivityLog(text,entry.entryDate);
-   pendingEntry.activityLogPlacement={
-    anchorId:entry.id,side:placement,
-    anchorTime:entry.activityLogPlacement?.anchorTime||entry.createdAt
-   };
-  }
   saving=true;
   controls.forEach(control=>control.disabled=true);
   status.textContent="";
   try{
-   if(changes)await persist();
-   else await saveNewActivityLog(pendingEntry);
+   if(placement){
+    await saveInsertion(entry,text);
+   }else{
+    const updatedAt=now();
+    const changes=remove?{deletedAt:updatedAt,updatedAt}:{text,updatedAt};
+    await saveJournalChanges(entry,changes);
+   }
   }catch(error){
-   if(changes)Object.assign(entry,previous);
    status.textContent="保存を確認できませんでした。もう一度お試しください。";
    console.error("Activity log edit failed",error);
    return;
@@ -537,8 +729,6 @@ function setupActivityLogEditor(){
    saving=false;
    controls.forEach(control=>control.disabled=false);
   }
-  const latest=findEntry(entryId);
-  if(changes&&latest&&latest!==entry&&(latest.updatedAt||latest.createdAt)<=stamp)Object.assign(latest,changes);
   dialog.close();
   renderAll();
  }
@@ -558,7 +748,7 @@ async function copyActivityLog(event){
  const requestedDay=button.dataset.copyActivityLog;
  const logs=activityLogsFor(requestedDay==="today"?currentDay():requestedDay);
  if(!logs.length)return;
- const text=logs.map(entry=>`${entry.activityLogPlacement?"追記":activityLogTime(entry)}　${entry.text}`).join("\n");
+ const text=ActivityLog.copyText(logs);
  try{
   await navigator.clipboard.writeText(text);
   button.textContent="コピーしました";
@@ -580,9 +770,120 @@ async function copyActivityLog(event){
   }
  }
 }
+function setupPeriodReviewControls(){
+ const journal=$("#journal");
+ const dialog=$("#periodReviewEditor"),form=$("#periodReviewEditorForm");
+ const input=$("#periodReviewText"),status=$("#periodReviewStatus");
+ const close=$("#closePeriodReviewEditor"),remove=$("#deletePeriodReview"),save=$("#savePeriodReview");
+ let editingId="",period,pendingEntry=null,saving=false;
+
+ function openEditor(entry=null){
+  editingId=entry?.id||"";
+  period=entry?.reviewPeriod||selectedReviewPeriod();
+  pendingEntry=null;
+  const title=period.unit==="week"?"週間":"月間";
+  $("#periodReviewEditorHeading").textContent=editingId?`${title}の振り返りを編集`:`${title}の振り返りを書く`;
+  $("#periodReviewEditorRange").textContent=periodReviewLabel(period);
+  input.placeholder=period.unit==="week"?"進んだこと、来週やりたいこと":"今月大事にできたこと、来月も続けたいこと";
+  input.value=entry?.text||"";
+  status.textContent="";
+  remove.hidden=!editingId;
+  dialog.showModal();
+ }
+
+ async function saveReview(deleting=false){
+  if(saving||!period)return;
+  const existing=editingId?itemOf("journals",editingId):null;
+  if(editingId&&(!existing||!isLive(existing))){
+   status.textContent="この振り返りはすでに削除されています。";
+   return;
+  }
+  const text=input.value.trim();
+  if(!deleting&&(!text||text.length>input.maxLength)){
+   status.textContent="本文を1〜2000文字で入力してください。";
+   input.focus();
+   return;
+  }
+  if(deleting&&(!existing||!confirm("この振り返りを削除しますか？")))return;
+
+  saving=true;
+  input.readOnly=true;
+  [close,remove,save].forEach(button=>button.disabled=true);
+  status.textContent="";
+  try{
+   const stamp=now();
+   if(existing){
+    await saveJournalChanges(existing,deleting?{deletedAt:stamp,updatedAt:stamp}:{text,updatedAt:stamp});
+   }else{
+    if(pendingEntry?.text!==text){
+     pendingEntry={
+      id:uid(),type:"journal",journalKind:Data.reviewJournalKind(period),reviewPeriod:period,
+      text,createdAt:stamp,updatedAt:stamp,deletedAt:null,source:"manual"
+     };
+    }
+    await saveNewJournalEntry(pendingEntry);
+   }
+  }catch(error){
+   status.textContent="保存を確認できませんでした。もう一度お試しください。";
+   console.error("Period review save failed",error);
+   return;
+  }finally{
+   saving=false;
+   input.readOnly=false;
+   [close,remove,save].forEach(button=>button.disabled=false);
+  }
+  pendingEntry=null;
+  dialog.close();
+  renderReview();
+  renderDeleted();
+ }
+
+ journal.addEventListener("click",event=>{
+  const view=event.target.closest("[data-journal-view]")?.dataset.journalView;
+  const day=event.target.closest("[data-open-journal-day]")?.dataset.openJournalDay;
+  const week=event.target.closest("[data-open-review-week]")?.dataset.openReviewWeek;
+  const editId=event.target.closest("[data-edit-period-review]")?.dataset.editPeriodReview;
+  if(view){journalView=view;renderReview()}
+  if(day){
+   journalView="day";
+   $("#reviewDate").value=day;
+   renderReview();
+  }
+  if(week){
+   journalView="week";
+   reviewPeriodDates.week=week;
+   renderReview();
+  }
+  if(editId){
+   const entry=itemOf("journals",editId);
+   if(entry?.reviewPeriod&&isLive(entry))openEditor(entry);
+  }
+ });
+ function movePeriod(offset){
+  const current=selectedReviewPeriod();
+  const target=offset<0?addDays(current.start,-1):addDays(current.end,1);
+  if(target>currentDay())return;
+  reviewPeriodDates[journalView]=target;
+  renderPeriodReview();
+ }
+ $("#reviewCurrentPeriod").onclick=()=>{reviewPeriodDates[journalView]="";renderPeriodReview()};
+ $("#reviewPreviousPeriod").onclick=()=>{
+  const current=Data.reviewPeriodFor(journalView,currentDay(),db.settings.weekStartsOn);
+  reviewPeriodDates[journalView]=addDays(current.start,-1);
+  renderPeriodReview();
+ };
+ $("#reviewPeriodBack").onclick=()=>movePeriod(-1);
+ $("#reviewPeriodForward").onclick=()=>movePeriod(1);
+ $("#addPeriodReview").onclick=()=>openEditor();
+ close.onclick=()=>dialog.close();
+ remove.onclick=()=>saveReview(true);
+ dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault()});
+ form.addEventListener("submit",event=>{event.preventDefault();return saveReview()});
+}
 function setupEvents(){
 $$("[data-activity-log-form]").forEach(setupActivityLogForm);
 setupActivityLogEditor();
+setupPeriodReviewControls();
 document.body.addEventListener("click",copyActivityLog);
 document.body.addEventListener("click",e=>{const card=e.target.closest(".selection-mode-item");if(!card||e.target.closest(".selection-check"))return;const page=card.dataset.selectionPage,state=selectionState[page],id=card.dataset.taskId;if(!state||!id)return;e.preventDefault();e.stopImmediatePropagation();state.ids.has(id)?state.ids.delete(id):state.ids.add(id);renderSelectionModes()},true);
 document.body.addEventListener("change",e=>{const input=e.target.closest("[data-select-item]");if(!input)return;const state=selectionState[input.dataset.selectionPage];if(!state)return;input.checked?state.ids.add(input.value):state.ids.delete(input.value);renderSelectionModes()});
@@ -633,15 +934,26 @@ document.body.addEventListener("click",async e=>{const tab=e.target.closest("[da
 $("#addRecurringRule").onclick=()=>openRecurringEditor();$("#editRecurringFrequency").onchange=updateRecurringFields;$("#editRecurringCategory").onchange=e=>{$("#editRecurringProject").innerHTML=projectOptions(e.target.value,"")};$("#editRecurringProject").onchange=e=>{const project=db.projects.find(item=>item.id===e.target.value);if(project)$("#editRecurringCategory").value=project.categoryId||""};
 $("#recurringEditorForm").onsubmit=async e=>{e.preventDefault();if(e.submitter?.value==="cancel"){ $("#recurringEditor").close();return}const ruleId=$("#editRecurringId").value,sourceTask=db.tasks.find(item=>item.id===$("#editRecurringSourceTaskId").value&&approved(item)),existing=db.recurringRules.find(item=>item.id===ruleId),source=recurringSourceDraft||sourceTask,value={...(existing||{}),id:existing?.id||uid(),title:$("#editRecurringTitle").value.trim(),description:existing?.description||source?.description||"",categoryId:$("#editRecurringCategory").value,projectId:$("#editRecurringProject").value,priority:existing?.priority||source?.priority||"none",estimateMinutes:existing?.estimateMinutes||source?.estimateMinutes||null,frequency:$("#editRecurringFrequency").value,interval:Number($("#editRecurringInterval").value)||1,daysOfWeek:$$('#recurringWeekdays input:checked').map(input=>Number(input.value)),dayOfMonth:Number($("#editRecurringDayOfMonth").value)||1,startDate:$("#editRecurringStartDate").value,endDate:$("#editRecurringEndDate").value||null,active:existing?.active!==false,updatedAt:now(),updatedBy:"user",version:(existing?.version||0)+1};const normalized=Data.normalizeRecurringRule(value);if(existing)Object.assign(existing,normalized);else db.recurringRules.push(normalized);if(sourceTask&&!existing){Data.updateTask(sourceTask,{title:normalized.title,description:normalized.description,categoryId:normalized.categoryId,projectId:normalized.projectId,priority:normalized.priority,estimateMinutes:normalized.estimateMinutes,recurrenceRuleId:normalized.id,occurrenceDate:normalized.startDate},"user")}Data.generateDueTasks(db,currentDay());await persist();$("#recurringEditor").close();renderAll()};
 document.body.addEventListener("click",e=>{const button=e.target.closest("[data-capture-kind]"),form=button?.closest("[data-quick-capture]");if(!button||!form)return;setQuickCaptureMode(form,button.dataset.captureKind);form.querySelector("[data-capture-title]")?.focus()});
-$("#taskForm").onsubmit=async e=>{e.preventDefault();await submitQuickCapture(e.currentTarget)};$("#todayTaskForm").onsubmit=async e=>{e.preventDefault();await submitQuickCapture(e.currentTarget)};$("#todayThemeAddForm").onsubmit=async e=>{e.preventDefault();const theme=db.themes.find(item=>item.id===$("#todayThemeAddSelect").value&&isLive(item));if(!theme)return;theme.showDates=[...new Set([...(theme.showDates||[]),modeDay()])];theme.updatedAt=now();await persist();renderAll()};$("#journalForm").onsubmit=async e=>{e.preventDefault();db.journals.push({id:uid(),type:"journal",journalKind:"standard",text:$("#journalText").value.trim(),entryDate:$("#journalDate").value,themeId:"",journalCategoryId:"",createdAt:now(),updatedAt:now(),deletedAt:null,source:"manual"});await persist();$("#journalText").value="";renderAll()};$("#oneLineForm").onsubmit=async e=>{e.preventDefault();const text=$("#oneLineText").value.trim(),journalCategoryId=$("#oneLineCategory").value;if(!text||!journalCategoryId)return;const stamp=now();db.journals.push({id:uid(),type:"journal",journalKind:"one_line",text,entryDate:$("#journalDate").value||currentDay(),themeId:"",journalCategoryId,createdAt:stamp,updatedAt:stamp,deletedAt:null,source:"manual"});$("#oneLineText").value="";await persist();renderAll()};$("#journalCategoryForm").onsubmit=async e=>{e.preventDefault();const name=$("#journalCategoryName").value.trim();if(!name||db.journalCategories.some(category=>isLive(category)&&category.name.toLowerCase()===name.toLowerCase()))return;const stamp=now();db.journalCategories.push({id:uid(),type:"journal_category",name,active:true,createdAt:stamp,updatedAt:stamp,deletedAt:null});e.target.reset();await persist();renderAll()};$("#journalDate").onchange=renderJournals;
+$("#taskForm").onsubmit=async e=>{e.preventDefault();await submitQuickCapture(e.currentTarget)};$("#todayTaskForm").onsubmit=async e=>{e.preventDefault();await submitQuickCapture(e.currentTarget)};$("#todayThemeAddForm").onsubmit=async e=>{e.preventDefault();const theme=db.themes.find(item=>item.id===$("#todayThemeAddSelect").value&&isLive(item));if(!theme)return;theme.showDates=[...new Set([...(theme.showDates||[]),modeDay()])];theme.updatedAt=now();await persist();renderAll()};$("#journalForm").onsubmit=async e=>{e.preventDefault();db.journals.push({id:uid(),type:"journal",journalKind:"standard",text:$("#journalText").value.trim(),entryDate:$("#reviewDate").value||currentDay(),themeId:"",journalCategoryId:"",createdAt:now(),updatedAt:now(),deletedAt:null,source:"manual"});await persist();$("#journalText").value="";renderAll()};$("#oneLineForm").onsubmit=async e=>{e.preventDefault();const text=$("#oneLineText").value.trim(),journalCategoryId=$("#oneLineCategory").value;if(!text||!journalCategoryId)return;const stamp=now();db.journals.push({id:uid(),type:"journal",journalKind:"one_line",text,entryDate:$("#reviewDate").value||currentDay(),themeId:"",journalCategoryId,createdAt:stamp,updatedAt:stamp,deletedAt:null,source:"manual"});$("#oneLineText").value="";await persist();renderAll()};$("#journalCategoryForm").onsubmit=async e=>{e.preventDefault();const name=$("#journalCategoryName").value.trim();if(!name||db.journalCategories.some(category=>isLive(category)&&category.name.toLowerCase()===name.toLowerCase()))return;const stamp=now();db.journalCategories.push({id:uid(),type:"journal_category",name,active:true,createdAt:stamp,updatedAt:stamp,deletedAt:null});e.target.reset();await persist();renderAll()};
 document.body.addEventListener("click",async e=>{const button=e.target.closest('[data-action="rename-journal-category"],[data-action="delete-journal-category"]');if(!button)return;e.stopImmediatePropagation();const category=db.journalCategories.find(item=>item.id===button.closest("[data-journal-category-id]")?.dataset.journalCategoryId&&isLive(item));if(!category)return;if(button.dataset.action==="rename-journal-category"){const value=prompt("ひとこと日記のテーマ名",category.name);if(!value?.trim()||db.journalCategories.some(item=>isLive(item)&&item.id!==category.id&&item.name.toLowerCase()===value.trim().toLowerCase()))return;category.name=value.trim();category.updatedAt=now()}else{if(!confirm(`「${category.name}」を終了しますか？\n過去のひとこと日記は残り、振り返りから見られます。`))return;category.active=false;category.deletedAt=now();category.updatedAt=category.deletedAt}await persist();renderAll()});
 document.body.addEventListener("click",async e=>{const button=e.target.closest("[data-action]"),action=button?.dataset.action;if(!["toggle-theme-check","theme-note"].includes(action))return;e.stopImmediatePropagation();const row=button.closest("[data-theme-id]"),theme=db.themes.find(item=>item.id===row?.dataset.themeId&&isLive(item));if(!theme)return;if(action==="theme-note"){openQuickJournal(theme.id);return}const existing=themeCheck(theme.id);if(existing)existing.deletedAt=now();else{const stamp=now();db.themeChecks.push({id:uid(),type:"theme_check",themeId:theme.id,businessDate:modeDay(),note:"",minutes:null,count:null,journalId:"",checkedAt:stamp,createdAt:stamp,updatedAt:stamp,deletedAt:null})}await persist();renderAll()});$("#quickJournalClose").onclick=()=>$("#quickJournalDialog").close();$("#quickJournalForm").onsubmit=async e=>{e.preventDefault();const themeId=$("#quickJournalThemeId").value,text=$("#quickJournalText").value.trim(),existing=themeCheck(themeId),stamp=now();if(existing){existing.note=text;existing.updatedAt=stamp}else db.themeChecks.push({id:uid(),type:"theme_check",themeId,businessDate:modeDay(),note:text,minutes:null,count:null,journalId:"",checkedAt:stamp,createdAt:stamp,updatedAt:stamp,deletedAt:null});await persist();$("#quickJournalDialog").close();renderAll()};
 document.body.addEventListener("click",e=>{const button=e.target.closest("[data-action]"),action=button?.dataset.action;if(!["close-manage-section","edit-one-line"].includes(action))return;e.stopImmediatePropagation();if(action==="close-manage-section"){const details=button.closest("details");details.open=false;details.scrollIntoView({behavior:"smooth",block:"start"});return}openOneLineEditor(button.closest("[data-journal-id]")?.dataset.journalId)});
 $("#oneLineEditorForm").onsubmit=async e=>{e.preventDefault();if(e.submitter?.value==="cancel"){$("#oneLineEditor").close();return}const journal=db.journals.find(j=>j.id===$("#editOneLineId").value);if(!journal)return;journal.entryDate=$("#editOneLineDate").value;journal.journalCategoryId=$("#editOneLineCategory").value;journal.text=$("#editOneLineText").value.trim();journal.updatedAt=now();await persist();$("#oneLineEditor").close();renderAll()};$("#deleteOneLine").onclick=async()=>{const journal=db.journals.find(j=>j.id===$("#editOneLineId").value);if(!journal||!confirm("このひとこと日記を削除しますか？"))return;journal.deletedAt=now();journal.updatedAt=journal.deletedAt;await persist();$("#oneLineEditor").close();renderAll()};
 $("#patrolPlaceForm").onsubmit=async e=>{e.preventDefault();const name=$("#patrolPlaceName").value.trim();if(!name||db.patrolPlaces.some(p=>isLive(p)&&p.name.toLowerCase()===name.toLowerCase()))return;const order=Math.max(0,...db.patrolPlaces.filter(isLive).map(p=>p.order||0))+1,stamp=now();db.patrolPlaces.push({id:uid(),type:"patrol_place",name,order,active:true,createdAt:stamp,updatedAt:stamp,deletedAt:null});e.target.reset();await persist();renderAll()};$("#previousPatrolWeek").onclick=()=>{patrolHistoryWeek=addDays(patrolHistoryWeek||currentWeek(),-7);renderPatrolManage()};$("#nextPatrolWeek").onclick=()=>{if((patrolHistoryWeek||currentWeek())<currentWeek())patrolHistoryWeek=addDays(patrolHistoryWeek||currentWeek(),7);renderPatrolManage()};
 document.body.addEventListener("click",async e=>{const button=e.target.closest("[data-action]"),action=button?.dataset.action;if(!["toggle-patrol","toggle-patrol-date","move-patrol-up","move-patrol-down","rename-patrol","toggle-patrol-active","delete-patrol"].includes(action))return;e.stopImmediatePropagation();const placeId=button.dataset.id||button.closest("[data-patrol-id]")?.dataset.patrolId,place=db.patrolPlaces.find(p=>p.id===placeId);if(!place)return;if(action==="toggle-patrol"||action==="toggle-patrol-date"){const day=action==="toggle-patrol-date"?button.dataset.day:modeDay(),backfilled=day<currentDay(),existing=patrolCheck(place.id,day);if(action==="toggle-patrol-date"&&backfilled&&!existing?.checked&&!confirm(`${day} の「${place.name}」を確認済みにしますか？`))return;const stamp=now();if(existing){existing.checked=!existing.checked;existing.checkedAt=existing.checked?stamp:null;existing.uncheckedAt=existing.checked?null:stamp;existing.backfilled=existing.checked&&backfilled;existing.updatedAt=stamp}else db.patrolChecks.push({id:uid(),type:"patrol_check",patrolPlaceId:place.id,businessDate:day,checked:true,checkedAt:stamp,uncheckedAt:null,backfilled,createdAt:stamp,updatedAt:stamp})}if(action==="rename-patrol"){const value=prompt("巡回場所の名前",place.name);if(value?.trim()&&!db.patrolPlaces.some(p=>isLive(p)&&p.id!==place.id&&p.name.toLowerCase()===value.trim().toLowerCase())){place.name=value.trim();place.updatedAt=now()}}if(action==="toggle-patrol-active"){place.active=!place.active;place.updatedAt=now()}if(action==="delete-patrol"&&!db.patrolChecks.some(c=>c.patrolPlaceId===place.id)){place.deletedAt=now();place.active=false}if(action==="move-patrol-up"||action==="move-patrol-down"){const places=patrolPlaces(),index=places.indexOf(place),other=places[index+(action==="move-patrol-up"?-1:1)];if(other){const order=place.order;place.order=other.order;other.order=order;place.updatedAt=other.updatedAt=now()}}await persist();renderAll()});
-$("#previousDay").onclick=()=>shiftReview(-1);$("#nextDay").onclick=()=>shiftReview(1);$("#previousMonth").onclick=()=>shiftMonth(-1);$("#nextMonth").onclick=()=>shiftMonth(1);$("#reviewDate").onchange=()=>{activeDate=$("#reviewDate").value;renderReview()};$("#reviewOneLineThemeFilter").onchange=renderOneLineReview;$("#reviewOneLinePeriod").onchange=renderOneLineReview;$("#reviewCalendar").onclick=e=>{const key=e.target.closest("[data-date]")?.dataset.date;if(key){activeDate=key;$("#reviewDate").value=key;renderReview()}};
-$("#journalDate").addEventListener("change",renderRecordViews);$("#reviewDate").addEventListener("change",renderRecordViews);for(const id of ["previousDay","nextDay","previousMonth","nextMonth"])$("#"+id).addEventListener("click",()=>queueMicrotask(()=>{enhanceCalendarRecordCounts();renderRecordViews()}));$("#reviewCalendar").addEventListener("click",()=>queueMicrotask(renderRecordViews));
+$("#previousDay").onclick=()=>shiftReview(-1);
+$("#nextDay").onclick=()=>shiftReview(1);
+$("#previousMonth").onclick=()=>shiftMonth(-1);
+$("#nextMonth").onclick=()=>shiftMonth(1);
+$("#reviewDate").onchange=renderReview;
+$("#reviewOneLineThemeFilter").onchange=renderOneLineReview;
+$("#reviewOneLinePeriod").onchange=renderOneLineReview;
+$("#reviewCalendar").onclick=event=>{
+ const day=event.target.closest("[data-date]")?.dataset.date;
+ if(!day)return;
+ $("#reviewDate").value=day;
+ renderReview();
+};
 for(const kind of ["category","project"])$("#"+kind+"Form").onsubmit=async e=>{e.preventDefault();const input=$("#"+kind+"Name");ensureName(kind==="category"?"categories":"projects",input.value);input.value="";await persist();renderAll()};$("#themeFrequency").onchange=e=>{$("#themeWeekdays").hidden=e.target.value!=="weekdays";$("#themeWeeklyTargetField").hidden=e.target.value!=="weekly"};$("#themeCategory").onchange=e=>{$("#themeProject").innerHTML=projectOptions(e.target.value,"")};$("#themeProject").onchange=e=>{const project=db.projects.find(item=>item.id===e.target.value);if(project)$("#themeCategory").value=project.categoryId||""};$("#themeForm").onsubmit=async e=>{e.preventDefault();const name=$("#themeName").value.trim(),frequency=$("#themeFrequency").value;if(name&&!db.themes.some(t=>isLive(t)&&t.name.toLowerCase()===name.toLowerCase())){const stamp=now();db.themes.push({id:uid(),type:"theme",name,description:"",categoryId:$("#themeCategory").value,projectId:$("#themeProject").value,frequency,daysOfWeek:frequency==="weekdays"?$$('#themeWeekdays input:checked').map(input=>Number(input.value)):[],weeklyTarget:frequency==="weekly"?Number($("#themeWeeklyTarget").value)||1:null,active:true,createdAt:stamp,updatedAt:stamp,endedAt:null,deletedAt:null})}e.target.reset();$("#themeWeekdays").hidden=true;$("#themeWeeklyTargetField").hidden=true;await persist();renderAll()};$("#editThemeFrequency").onchange=updateThemeEditorFields;$("#editThemeCategory").onchange=e=>{$("#editThemeProject").innerHTML=projectOptions(e.target.value,"")};$("#editThemeProject").onchange=e=>{const project=db.projects.find(item=>item.id===e.target.value);if(project)$("#editThemeCategory").value=project.categoryId||""};$("#themeEditorForm").onsubmit=async e=>{e.preventDefault();if(e.submitter?.value==="cancel"){$("#themeEditor").close();return}const theme=db.themes.find(item=>item.id===$("#editThemeId").value&&isLive(item));if(!theme)return;const frequency=$("#editThemeFrequency").value,active=$("#editThemeActive").checked;Object.assign(theme,{name:$("#editThemeName").value.trim(),description:$("#editThemeDescription").value.trim(),categoryId:$("#editThemeCategory").value,projectId:$("#editThemeProject").value,frequency,daysOfWeek:frequency==="weekdays"?$$('#editThemeWeekdays input:checked').map(input=>Number(input.value)):[],weeklyTarget:frequency==="weekly"?Number($("#editThemeWeeklyTarget").value)||1:null,active,endedAt:active?null:theme.endedAt||now(),updatedAt:now()});await persist();$("#themeEditor").close();renderAll()};$("#deleteThemeFromEditor").onclick=async()=>{const theme=db.themes.find(item=>item.id===$("#editThemeId").value&&isLive(item));if(!theme||!confirm("この継続テーマを削除しますか？\n過去のチェック記録は保持されます。"))return;theme.deletedAt=now();theme.active=false;theme.endedAt=theme.endedAt||theme.deletedAt;await persist();$("#themeEditor").close();renderAll()};
 document.body.addEventListener("click",e=>{const button=e.target.closest('[data-action="edit-theme"]');if(!button)return;e.stopImmediatePropagation();openThemeEditor(button.dataset.id||button.closest("[data-theme-id]")?.dataset.themeId)});
 $("#classificationTasks").onchange=async e=>{const row=e.target.closest("[data-task-id]"),task=db.tasks.find(t=>t.id===row?.dataset.taskId),field=e.target.dataset.field;if(!task||!field)return;if(field==="projectId"){const project=db.projects.find(p=>p.id===e.target.value);Data.updateTask(task,{projectId:e.target.value,categoryId:project?.categoryId||task.categoryId},"user")}else if(task.projectId)Data.updateTask(task,{categoryId:e.target.value,projectId:""},"user");else Data.updateTask(task,{categoryId:e.target.value},"user");await persist();renderAll()};
@@ -663,5 +975,5 @@ document.body.addEventListener("click",async e=>{const button=e.target.closest('
 $("#approveAll").onclick=async()=>{db.tasks.filter(t=>isLive(t)&&t.approvalStatus==="pending").forEach(approvePendingTask);db.aiChanges.filter(c=>c.status==="pending").forEach(c=>{const t=db.tasks.find(x=>x.id===c.taskId);if(t)Data.updateTask(t,{[c.field]:c.toValue},"ai");c.status="approved"});await persist();renderAll()};
 $("#exportBackup").onclick=()=>{const blob=new Blob([JSON.stringify(db,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="simple-step-v2-"+dateKey()+".json";a.click();URL.revokeObjectURL(a.href)};$("#importBackup").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const value=Data.migrate(JSON.parse(await f.text()));if(!confirm("現在のVer.2データを、バックアップの内容に置き換えますか？"))return;db=value;await persist();renderAll()}catch{alert("有効なバックアップではありません。")}e.target.value=""}
 }
-async function initialize(){await window.SimpleStepCloud?.ready;db=await Data.repository.load();lastToday=currentDay();activeDate=lastToday;calendarMonth=activeDate.slice(0,7);reconcilePeriodStatuses();reconcileRoutines();Data.generateDueTasks(db,lastToday);await persist();$("#journalDate").value=lastToday;$("#reviewDate").value=activeDate;setupRoutinePage();setupProjectViews();setupHierarchyManagement();setupManageAccordions();setupEvents();renderAll();const settingsGrid=$("#settings .settings-grid");if(settingsGrid&&!$("#cloudAccountCard")){const card=document.createElement("section");card.id="cloudAccountCard";card.className="card";card.innerHTML=`<h2>オンライン保存</h2><p>Supabaseにログイン中です。PCとスマートフォンで同じデータを利用できます。</p><button id="cloudSignOut" class="secondary-button" type="button">ログアウト</button>`;settingsGrid.append(card);$("#cloudSignOut").onclick=()=>window.SimpleStepCloud.signOut()}if(localStorage.getItem(LEGACY_KEY)&&!localStorage.getItem(Data.STORAGE_KEY+"-legacy-noted"))localStorage.setItem(Data.STORAGE_KEY+"-legacy-noted",now());setInterval(async()=>{const day=currentDay();if(day!==lastToday){lastToday=day;reconcilePeriodStatuses();reconcileRoutines();Data.generateDueTasks(db,lastToday);renderAll();await persist().catch(error=>console.error("Day rollover save failed",error))}},60000);document.addEventListener("visibilitychange",async()=>{if(document.visibilityState!=="visible")return;try{const fresh=await Data.repository.refresh();if(fresh){db=fresh;lastToday=currentDay();reconcilePeriodStatuses();reconcileRoutines();renderAll()}}catch(error){console.error("Cloud refresh failed",error)}})}
+async function initialize(){await window.SimpleStepCloud?.ready;db=await Data.repository.load();lastToday=currentDay();activeDate=lastToday;calendarMonth=activeDate.slice(0,7);reconcilePeriodStatuses();reconcileRoutines();Data.generateDueTasks(db,lastToday);await persist();$("#reviewDate").value=activeDate;setupRoutinePage();setupProjectViews();setupHierarchyManagement();setupManageAccordions();setupEvents();renderAll();const settingsGrid=$("#settings .settings-grid");if(settingsGrid&&!$("#cloudAccountCard")){const card=document.createElement("section");card.id="cloudAccountCard";card.className="card";card.innerHTML=`<h2>オンライン保存</h2><p>Supabaseにログイン中です。PCとスマートフォンで同じデータを利用できます。</p><button id="cloudSignOut" class="secondary-button" type="button">ログアウト</button>`;settingsGrid.append(card);$("#cloudSignOut").onclick=()=>window.SimpleStepCloud.signOut()}if(localStorage.getItem(LEGACY_KEY)&&!localStorage.getItem(Data.STORAGE_KEY+"-legacy-noted"))localStorage.setItem(Data.STORAGE_KEY+"-legacy-noted",now());setInterval(async()=>{const day=currentDay();if(day!==lastToday){if($("#reviewDate").value===lastToday)$("#reviewDate").value=day;lastToday=day;reconcilePeriodStatuses();reconcileRoutines();Data.generateDueTasks(db,lastToday);renderAll();await persist().catch(error=>console.error("Day rollover save failed",error))}},60000);document.addEventListener("visibilitychange",async()=>{if(document.visibilityState!=="visible")return;try{const fresh=await Data.repository.refresh();if(fresh){db=fresh;const day=currentDay();if($("#reviewDate").value===lastToday)$("#reviewDate").value=day;lastToday=day;reconcilePeriodStatuses();reconcileRoutines();renderAll()}}catch(error){console.error("Cloud refresh failed",error)}})}
 initialize().catch(err=>{console.error(err);alert("データの読み込みに失敗しました。")});
