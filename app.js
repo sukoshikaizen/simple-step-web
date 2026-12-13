@@ -393,19 +393,91 @@ function reviewBreakdownHtml(stats){
   return `<div class="period-review-breakdown"><h4>${esc(category)}</h4><ul>${rows}</ul></div>`;
  }).join("");
 }
-function periodReviewCards(entries,showWeekLink=false){
+function periodReviewCards(entries,showPeriod=true){
  if(!entries.length)return '<div class="empty compact-empty">この期間の振り返りはまだありません。</div>';
  return entries.map(entry=>`<article class="card period-review-note">
   <div class="section-title">
-   <div><strong>${esc(periodReviewLabel(entry.reviewPeriod))}</strong>
+   <div>${showPeriod?`<strong>${esc(periodReviewLabel(entry.reviewPeriod))}</strong>`:""}
     <p class="period-review-meta">記入 ${esc(dateKey(entry.createdAt))}</p></div>
    <div class="button-row period-review-note-actions">
-    ${showWeekLink?`<button type="button" class="secondary-button" data-open-review-week="${esc(entry.reviewPeriod.start)}">週を開く</button>`:""}
     <button type="button" class="secondary-button" data-edit-period-review="${esc(entry.id)}">編集</button>
    </div>
   </div>
   <p class="journal-text">${esc(entry.text)}</p>
  </article>`).join("");
+}
+function setupReviewCarousel(carousel,previousSlide){
+ const track=carousel.querySelector(".period-review-track");
+ const slides=[...track.children];
+ const previous=carousel.querySelector("[data-review-slide-previous]");
+ const next=carousel.querySelector("[data-review-slide-next]");
+ const status=carousel.querySelector("[data-review-slide-count]");
+ const offset=slide=>slide.offsetLeft-slides[0].offsetLeft;
+ let active=Math.max(0,slides.findIndex(slide=>slide.dataset.reviewSlide===previousSlide));
+
+ function setActive(index){
+  active=index;
+  carousel.dataset.activeSlide=slides[active].dataset.reviewSlide;
+  status.textContent=`${active+1} / ${slides.length}`;
+  previous.disabled=active===0;
+  next.disabled=active===slides.length-1;
+ }
+ function step(amount){
+  const slide=slides[active+amount];
+  if(!slide)return;
+  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  track.scrollTo({left:offset(slide),behavior:reducedMotion?"auto":"smooth"});
+ }
+ track.scrollLeft=offset(slides[active]);
+ setActive(active);
+ track.addEventListener("scroll",()=>{
+  let closest=0;
+  for(let index=1;index<slides.length;index++){
+   if(Math.abs(offset(slides[index])-track.scrollLeft)<Math.abs(offset(slides[closest])-track.scrollLeft))closest=index;
+  }
+  if(closest!==active)setActive(closest);
+ },{passive:true});
+ previous.onclick=()=>step(-1);
+ next.onclick=()=>step(1);
+}
+
+function renderReviewCarousel(period,title,slides){
+ const details=$("#journalPeriodDetails");
+ const key=`${period.unit}:${period.start}`;
+ const current=details.querySelector("[data-review-carousel]");
+ const previousSlide=current?.dataset.reviewCarousel===key?current.dataset.activeSlide:"";
+ const multiple=slides.length>1;
+ const cards=slides.map(slide=>`<article class="card period-review-slide" data-review-slide="${esc(slide.key)}">${slide.html}</article>`).join("");
+ details.innerHTML=`<section class="task-section period-review-carousel" data-review-carousel="${esc(key)}" aria-labelledby="periodReviewCarouselHeading">
+  <div class="section-title period-review-carousel-heading">
+   <h2 id="periodReviewCarouselHeading">${esc(title)}</h2>
+   <div class="period-review-slide-controls"${multiple?"":" hidden"}>
+    <button class="secondary-button" type="button" data-review-slide-previous aria-controls="periodReviewTrack" disabled>前へ</button>
+    <span class="count" data-review-slide-count role="status">1 / ${slides.length}</span>
+    <button class="secondary-button" type="button" data-review-slide-next aria-controls="periodReviewTrack">次へ</button>
+   </div>
+  </div>
+  ${slides.length?`<div id="periodReviewTrack" class="period-review-track"${multiple?' tabindex="0" aria-labelledby="periodReviewCarouselHeading"':""}>${cards}</div>`:'<div class="empty compact-empty">この期間の振り返りはまだありません。</div>'}
+ </section>`;
+ const carousel=details.querySelector("[data-review-carousel]");
+ if(multiple&&carousel)setupReviewCarousel(carousel,previousSlide);
+}
+
+function monthlyReviewSlides(period){
+ const weeks=new Map();
+ for(const entry of periodReviews(period,"week")){
+  const {start,end}=entry.reviewPeriod;
+  const key=`${start}:${end}`;
+  if(!weeks.has(key))weeks.set(key,[]);
+  weeks.get(key).push(entry);
+ }
+ return [...weeks.keys()].sort().map(key=>{
+  const entries=weeks.get(key),week=entries[0].reviewPeriod;
+  return {key,html:`<div class="section-title period-review-slide-heading">
+   <h3>${esc(periodReviewLabel(week))}</h3>
+   <button type="button" class="secondary-button" data-open-review-week="${esc(week.start)}">週を開く</button>
+  </div><div class="stack">${periodReviewCards(entries,false)}</div>`};
+ });
 }
 function renderPeriodReview(){
  const period=selectedReviewPeriod(),today=currentDay(),week=period.unit==="week";
@@ -425,23 +497,21 @@ function renderPeriodReview(){
     <h3>カテゴリ・プロジェクトごとの実績</h3>${reviewBreakdownHtml(stats)}`;
  $("#journalPeriodSummary").innerHTML=`<section class="card period-review-summary"><h2>この期間の実績</h2><p>完了タスク <strong>${stats.tasks.length}件</strong></p>${context}</section>`;
 
- const details=$("#journalPeriodDetails");
  if(!week){
-  details.innerHTML=`<section class="task-section"><div class="section-title"><h2>この月に重なる週の振り返り</h2></div>
-   <div class="stack">${periodReviewCards(periodReviews(period,"week"),true)}</div></section>`;
+  renderReviewCarousel(period,"この月に重なる週の振り返り",monthlyReviewSlides(period));
   return;
  }
- const openDates=new Set([...details.querySelectorAll("details[open]")].map(item=>item.dataset.day));
  const days=[];
  for(let day=period.start;day<=period.end&&day<=today;day=addDays(day,1)){
   const rows=dailyRecords(day,{includeTodayActivity:true});
-  days.push(`<details class="period-review-day card" data-day="${day}"${openDates.has(day)?" open":""}>
-    <summary>${esc(new Date(day+"T12:00:00").toLocaleDateString("ja-JP",{month:"short",day:"numeric",weekday:"short"}))} <span class="count">${rows.length}件</span></summary>
-    <div class="daily-record-list">${rows.map(row=>row.html).join("")||'<p class="meta">この日の記録はありません。</p>'}
-    <button type="button" class="secondary-button" data-open-journal-day="${day}">日記を開く</button></div>
-   </details>`);
+  const date=new Date(day+"T12:00:00").toLocaleDateString("ja-JP",{month:"short",day:"numeric",weekday:"short"});
+  days.push({key:day,html:`<div class="section-title period-review-slide-heading">
+   <div><h3>${esc(date)}</h3><span class="count">${rows.length}件</span></div>
+   <button type="button" class="secondary-button" data-open-journal-day="${day}">日記を開く</button>
+  </div>
+  <div class="daily-record-list">${rows.map(row=>row.html).join("")||'<p class="meta">この日の記録はありません。</p>'}</div>`});
  }
- details.innerHTML=`<section class="task-section"><div class="section-title"><h2>日ごとの記録</h2></div><div class="stack">${days.join("")}</div></section>`;
+ renderReviewCarousel(period,"日ごとの記録",days);
 }
 function renderProjects(){for(const kind of ["categories","projects"]){const singular=kind==="categories"?"category":"project";$("#"+singular+"List").innerHTML=db[kind].filter(isLive).map(x=>`<span class="chip">${esc(x.name)}<button data-action="rename-class" data-kind="${kind}" data-id="${x.id}" title="名前を変更">✎</button><button data-action="delete-class" data-kind="${kind}" data-id="${x.id}" title="解除して削除">×</button></span>`).join("")||"<span class='meta'>まだありません</span>"}const currentCategory=$("#themeCategory")?.value||"",currentProject=$("#themeProject")?.value||"";$("#themeCategory").innerHTML=options("categories",currentCategory);$("#themeProject").innerHTML=projectOptions(currentCategory,currentProject);const frequencyLabels={daily:"毎日",weekdays:"曜日指定",weekly:"週に数回",focus:"フォーカス中",manual:"手動"};$("#themeList").innerHTML=db.themes.filter(isLive).map(t=>{const checks=db.themeChecks.filter(check=>isLive(check)&&check.themeId===t.id).sort((a,b)=>b.businessDate.localeCompare(a.businessDate)),last=checks[0],context=themeContext(t);return `<article class="theme-admin-row theme-card ${t.active?"":"ended"}" data-theme-id="${t.id}"><button class="theme-card-open" data-action="edit-theme" data-id="${t.id}"><strong>${esc(t.name)}</strong><small>${[...context,frequencyLabels[t.frequency],last?"最終 "+last.businessDate:"記録なし",t.active?"":"終了中"].filter(Boolean).map(esc).join("・")}</small>${t.description?`<span>${esc(t.description)}</span>`:""}</button><button class="secondary-button compact-button" data-action="edit-theme" data-id="${t.id}">カードを開く</button></article>`}).join("")||"<div class='empty'>まだありません。</div>";const tasks=db.tasks.filter(t=>approved(t)&&t.status!=="done");$("#classificationCount").textContent=tasks.length+"件";$("#classificationTasks").innerHTML=tasks.length?tasks.map(t=>`<article class="classification-card card" data-task-id="${t.id}"><p class="item-title">${esc(t.title)}</p><div class="two-columns"><label>カテゴリ<select data-field="categoryId">${options("categories",t.categoryId)}</select></label><label>プロジェクト<select data-field="projectId">${projectOptions(t.categoryId,t.projectId)}</select></label></div></article>`).join(""):"<div class='empty'>整理する未完了タスクはありません。</div>"}
 function renderRecurringRules(){const rows=db.recurringRules.filter(isLive);const labels={daily:"毎日",weekly:"毎週",monthly:"毎月",interval:"日ごと"};$("#recurringRuleList").innerHTML=rows.length?rows.map(rule=>{let schedule=labels[rule.frequency];if(rule.frequency==="weekly")schedule+=`（${rule.daysOfWeek.map(day=>"日月火水木金土"[day]).join("・")}）`;if(rule.frequency==="monthly")schedule+=` ${rule.dayOfMonth}日`;if(rule.frequency==="interval")schedule=`${rule.interval}日ごと`;const context=[nameOf("categories",rule.categoryId,true),nameOf("projects",rule.projectId,true)].filter(Boolean);return `<article class="item" data-rule-id="${rule.id}"><div class="item-body"><p class="item-title">${esc(rule.title)}</p><div class="meta"><span>${schedule}</span><span>${rule.startDate}から</span>${context.map(value=>`<span>${esc(value)}</span>`).join("")}${rule.active?"":"<span>停止中</span>"}</div></div><div class="button-row"><button class="more" data-action="edit-recurring">編集</button><button class="secondary-button" data-action="toggle-recurring">${rule.active?"停止":"再開"}</button></div></article>`}).join(""):"<div class='empty'>繰り返し設定はありません。</div>"}

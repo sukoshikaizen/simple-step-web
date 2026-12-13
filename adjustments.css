@@ -82,7 +82,7 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 .journal-view-switch button{min-width:3.5rem;padding:8px 14px}
 #journalActivityCapture[hidden]{display:none}
 .journal-calendar{margin:10px 0 16px}
-.journal-calendar>summary,.period-review-day>summary{cursor:pointer;font-weight:700;color:var(--green)}
+.journal-calendar>summary{cursor:pointer;font-weight:700;color:var(--green)}
 .journal-calendar .calendar-card{margin-top:8px}
 .period-review-nav{display:grid;gap:10px;margin-bottom:14px;padding:12px}
 .period-review-shortcuts,.period-review-dates{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -97,9 +97,18 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 .period-review-breakdown h4{margin:8px 0 0;color:var(--green)}
 .period-review-breakdown li span,.period-review-meta{margin:3px 0 0;color:var(--muted);font-size:.875rem}
 .period-review-breakdown+.period-review-breakdown{margin-top:8px;border-top:1px solid var(--line)}
-.period-review-note,.period-review-day{padding:10px 12px;box-shadow:none}
+.period-review-note,.period-review-slide{padding:10px 12px;box-shadow:none}
 .period-review-note-actions{flex-wrap:wrap;justify-content:flex-end}
 .period-review-note-actions button,.period-review-dates button{padding:5px 8px}
-.period-review-day .daily-record-list{margin-top:9px}
+.period-review-carousel-heading,.period-review-slide-heading{flex-wrap:wrap}
+.period-review-slide-heading h3{margin:0;font-size:.95rem;overflow-wrap:anywhere}
+.period-review-slide-heading .secondary-button{padding:5px 8px}
+.period-review-slide-controls{display:flex;align-items:center;gap:6px}
+.period-review-slide-controls[hidden]{display:none}
+.period-review-slide-controls button{padding:5px 8px}
+.period-review-slide-controls button:disabled{opacity:.45;cursor:default}
+.period-review-track{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,100%);align-items:start;gap:10px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:thin;padding-bottom:5px}
+.period-review-slide{min-width:0;scroll-snap-align:start}
+.period-review-slide .daily-record-list{margin-top:9px}
 #periodReviewStatus:empty{display:none}
 #savePeriodReview{margin-left:auto}
