@@ -2,6 +2,7 @@
   "use strict";
 
   const isEntry = entry => entry.journalKind === "activity_log";
+  const isSummary = entry => Boolean(entry.activityLogSourceJournalId);
   const anchorTime = entry => entry.activityLogPlacement?.anchorTime || entry.createdAt || "";
 
   function orderDayEntries(entries) {
@@ -57,8 +58,8 @@
     return new Date(entry.createdAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
   }
 
-  const lineLabel = entry => entry.activityLogPlacement ? "追記" : recordedTime(entry);
+  const lineLabel = entry => isSummary(entry) ? "まとめ" : entry.activityLogPlacement ? "追記" : recordedTime(entry);
   const copyText = entries => entries.map(entry => `${lineLabel(entry)}　${entry.text}`).join("\n");
 
-  window.SimpleStepActivityLog = { isEntry, orderDayEntries, dayStamp, recordedTime, lineLabel, copyText };
+  window.SimpleStepActivityLog = { isEntry, isSummary, orderDayEntries, dayStamp, recordedTime, lineLabel, copyText };
 })();

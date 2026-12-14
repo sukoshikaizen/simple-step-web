@@ -115,8 +115,20 @@ function projectOptions(categoryId="",selected=""){const projects=categoryId?ord
 function metaFor(t){return [nameOf("categories",t.categoryId,true),nameOf("projects",t.projectId,true),isThisWeek(t)?"今週":isNextWeek(t)?"来週":"",isThisMonth(t)?"今月":isNextMonth(t)?"来月":"",t.source==="ai"?"AI登録":""].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join("")}
 function menuHtml(review=false){return `<div class="menu"><button class="more" data-action="menu" aria-label="操作">•••</button><div class="menu-panel" hidden><button data-action="edit-task">タスクカードを開く</button>${review?'<button data-action="change-date">完了日を直す</button>':'<button data-action="task-to-wish">Wishにする</button><button data-action="task-to-project">プロジェクトにする</button>'}<button class="danger" data-action="delete">削除する</button></div></div>`}
 function taskHtml(t,{review=false,complete=false}={}){return `<article class="item" data-task-id="${t.id}">${complete?'<button class="complete" data-action="complete" title="完了">✓</button>':""}<div class="item-body"><p class="item-title">${esc(t.title)}</p><div class="meta">${metaFor(t)}</div></div>${menuHtml(review)}</article>`}
-function journalHtml(j){const theme=nameOf("themes",j.themeId,true),category=nameOf("journalCategories",j.journalCategoryId,true),editable=j.journalKind==="one_line";return `<article class="item journal-item ${editable?"one-line-journal-item":""}" data-journal-id="${j.id}"><div><div class="meta"><span>${esc(j.entryDate)}</span><span>${new Date(j.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})}</span>${theme?`<span>テーマ：${esc(theme)}</span>`:""}${category?`<span>ひとこと日記：${esc(category)}</span>`:""}</div>${editable?`<button class="journal-text journal-edit-button" data-action="edit-one-line">${esc(j.text)}</button>`:`<p class="journal-text">${esc(j.text)}</p>`}</div><div class="menu"><button class="more" data-action="menu">•••</button><div class="menu-panel" hidden><button class="danger" data-action="delete-journal">削除する</button></div></div></article>`}
-function recordRow(kind,title,detail=""){return `<article class="daily-record-row"><span class="daily-record-kind">${esc(kind)}</span><div><strong>${esc(title)}</strong>${detail?`<p>${esc(detail)}</p>`:""}</div></article>`}
+const journalSummaryId=journalId=>`journal-summary:${journalId}`;
+function canSummarizeJournal(entry){
+ return entry&&isLive(entry)&&entry.journalKind==="standard"&&entry.id
+  &&/^\d{4}-\d{2}-\d{2}$/.test(entry.entryDate)&&entry.entryDate<=currentDay()
+  &&typeof entry.text==="string"&&Boolean(entry.text.trim());
+}
+function journalActivitySummaryButton(entry){
+ if(!canSummarizeJournal(entry))return "";
+ const summary=itemOf("journals",journalSummaryId(entry.id));
+ const label=summary?(isLive(summary)?"行動ログに追加済み":"行動ログは削除済み"):"行動ログに追加";
+ return `<button class="secondary-button journal-summary-button" type="button" data-summary-journal-id="${esc(entry.id)}"${summary?" disabled":""}>${label}</button>`;
+}
+function journalHtml(j){const theme=nameOf("themes",j.themeId,true),category=nameOf("journalCategories",j.journalCategoryId,true),editable=j.journalKind==="one_line";return `<article class="item journal-item ${editable?"one-line-journal-item":""}" data-journal-id="${j.id}"><div><div class="meta"><span>${esc(j.entryDate)}</span><span>${new Date(j.createdAt).toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})}</span>${theme?`<span>テーマ：${esc(theme)}</span>`:""}${category?`<span>ひとこと日記：${esc(category)}</span>`:""}</div>${editable?`<button class="journal-text journal-edit-button" data-action="edit-one-line">${esc(j.text)}</button>`:`<p class="journal-text">${esc(j.text)}</p>`}${journalActivitySummaryButton(j)}</div><div class="menu"><button class="more" data-action="menu">•••</button><div class="menu-panel" hidden><button class="danger" data-action="delete-journal">削除する</button></div></div></article>`}
+function recordRow(kind,title,detail="",actions=""){return `<article class="daily-record-row"><span class="daily-record-kind">${esc(kind)}</span><div><strong>${esc(title)}</strong>${detail?`<p>${esc(detail)}</p>`:""}${actions}</div></article>`}
 function activityLogsFor(day){
  return ActivityLog.orderDayEntries(db.journals.filter(entry=>ActivityLog.isEntry(entry)&&entry.entryDate===day));
 }
@@ -126,7 +138,7 @@ function activityLogListHtml(logs,previewDay){
   const date=previewDay&&entry.entryDate!==previewDay?new Date(entry.entryDate+"T12:00:00").toLocaleDateString("ja-JP",{month:"numeric",day:"numeric"}):"";
   const label=date?`${date} ${time}`:time;
   return `<li>
-   ${entry.activityLogPlacement?`<span class="activity-log-supplement">${esc(label)}</span>`:`<time datetime="${esc(entry.createdAt)}">${esc(label)}</time>`}
+   ${entry.activityLogPlacement||ActivityLog.isSummary(entry)?`<span class="activity-log-supplement">${esc(label)}</span>`:`<time datetime="${esc(entry.createdAt)}">${esc(label)}</time>`}
    <span>${esc(entry.text)}</span>
    <button class="activity-log-edit" type="button" data-action="edit-activity-log" data-id="${esc(entry.id)}" aria-label="${esc(label)}の行動ログを編集">編集</button>
   </li>`;
@@ -180,7 +192,7 @@ function dailyRecords(day,{includeTodayActivity=false}={}){
   const label=entry.journalKind==="one_line"?"ひとこと日記":"日記";
   rows.push({
    order:entry.createdAt||day,
-   html:recordRow(label,entry.text,nameOf("journalCategories",entry.journalCategoryId,true))
+   html:recordRow(label,entry.text,nameOf("journalCategories",entry.journalCategoryId,true),journalActivitySummaryButton(entry))
   });
  }
  if(day<currentDay()||includeTodayActivity&&day===currentDay()){
@@ -664,6 +676,27 @@ async function saveNewJournalEntry(entry){
  }
  if(db!==submittedDb&&!db.journals.some(journal=>journal.id===entry.id))db.journals.push(entry);
 }
+async function addJournalActivitySummary(event){
+ const button=event.target.closest("[data-summary-journal-id]");
+ if(!button||button.disabled)return;
+ const journal=itemOf("journals",button.dataset.summaryJournalId);
+ if(!canSummarizeJournal(journal)||itemOf("journals",journalSummaryId(journal.id)))return;
+ const entry={
+  ...newActivityLog(journal.text,journal.entryDate),
+  id:journalSummaryId(journal.id),
+  activityLogSourceJournalId:journal.id
+ };
+ button.disabled=true;
+ try{
+  await saveNewJournalEntry(entry);
+ }catch(error){
+  button.disabled=false;
+  button.textContent="保存できませんでした。再試行";
+  console.error("Activity log summary save failed",error);
+  return;
+ }
+ renderAll();
+}
 async function saveJournalChanges(entry,changes){
  const previous=Object.fromEntries(Object.keys(changes).map(key=>[key,entry[key]]));
  Object.assign(entry,changes);
@@ -732,7 +765,9 @@ function setupActivityLogEditor(){
   deleteButton.hidden=false;
   placementControls.hidden=!button.closest("#journal");
   textField.value=entry.text;
-  timestamp.textContent=`記録時刻 ${dateKey(entry.createdAt)} ${ActivityLog.recordedTime(entry)}`;
+  const summary=ActivityLog.isSummary(entry);
+  textField.maxLength=summary?Math.max(2000,entry.text.length):500;
+  timestamp.textContent=`${summary?"追加日時":"記録時刻"} ${dateKey(entry.createdAt)} ${ActivityLog.recordedTime(entry)}`;
   status.textContent="";
   dialog.showModal();
  });
@@ -746,6 +781,7 @@ function setupActivityLogEditor(){
   timestamp.textContent=`${anchor.entryDate} · 選んだログの${side==="before"?"前":"後"}`;
   deleteButton.hidden=true;
   placementControls.hidden=true;
+  textField.maxLength=500;
   textField.value="";
   status.textContent="";
   textField.focus();
@@ -771,7 +807,7 @@ function setupActivityLogEditor(){
   }
   const text=textField.value.trim();
   if(!remove&&(!text||text.length>textField.maxLength)){
-   status.textContent="本文を1〜500文字で入力してください。";
+   status.textContent=`本文を1〜${textField.maxLength}文字で入力してください。`;
    textField.focus();
    return;
   }
@@ -953,6 +989,7 @@ function setupPeriodReviewControls(){
 function setupEvents(){
 $$("[data-activity-log-form]").forEach(setupActivityLogForm);
 setupActivityLogEditor();
+document.body.addEventListener("click",addJournalActivitySummary);
 setupPeriodReviewControls();
 document.body.addEventListener("click",copyActivityLog);
 document.body.addEventListener("click",e=>{const card=e.target.closest(".selection-mode-item");if(!card||e.target.closest(".selection-check"))return;const page=card.dataset.selectionPage,state=selectionState[page],id=card.dataset.taskId;if(!state||!id)return;e.preventDefault();e.stopImmediatePropagation();state.ids.has(id)?state.ids.delete(id):state.ids.add(id);renderSelectionModes()},true);
