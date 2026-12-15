@@ -109,7 +109,7 @@ function renderSelectionModes(){
 
 // Shared rendering helpers keep every task view tied to the same task record.
 function approved(t){return isLive(t)&&t.approvalStatus!=="pending"&&t.recordKind!=="wish"}
-function isWish(t){return isLive(t)&&t.recordKind==="wish"}
+function isWish(t){return isLive(t)&&t.approvalStatus!=="pending"&&t.recordKind==="wish"}
 function options(kind,selected=""){const items=kind==="categories"?orderedCategories():db[kind].filter(isLive);return '<option value="">指定なし</option>'+items.map(x=>`<option value="${x.id}" ${x.id===selected?"selected":""}>${esc(x.name)}</option>`).join("")}
 function projectOptions(categoryId="",selected=""){const projects=categoryId?orderedProjects(categoryId):db.projects.filter(isLive).sort(displayOrder);return '<option value="">指定なし</option>'+projects.map(p=>`<option value="${p.id}" ${p.id===selected?"selected":""}>${esc(p.name)}</option>`).join("")}
 function metaFor(t){return [nameOf("categories",t.categoryId,true),nameOf("projects",t.projectId,true),isThisWeek(t)?"今週":isNextWeek(t)?"来週":"",isThisMonth(t)?"今月":isNextMonth(t)?"来月":"",t.source==="ai"?"AI登録":""].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join("")}
@@ -528,12 +528,117 @@ function renderPeriodReview(){
 function renderProjects(){for(const kind of ["categories","projects"]){const singular=kind==="categories"?"category":"project";$("#"+singular+"List").innerHTML=db[kind].filter(isLive).map(x=>`<span class="chip">${esc(x.name)}<button data-action="rename-class" data-kind="${kind}" data-id="${x.id}" title="名前を変更">✎</button><button data-action="delete-class" data-kind="${kind}" data-id="${x.id}" title="解除して削除">×</button></span>`).join("")||"<span class='meta'>まだありません</span>"}const currentCategory=$("#themeCategory")?.value||"",currentProject=$("#themeProject")?.value||"";$("#themeCategory").innerHTML=options("categories",currentCategory);$("#themeProject").innerHTML=projectOptions(currentCategory,currentProject);const frequencyLabels={daily:"毎日",weekdays:"曜日指定",weekly:"週に数回",focus:"フォーカス中",manual:"手動"};$("#themeList").innerHTML=db.themes.filter(isLive).map(t=>{const checks=db.themeChecks.filter(check=>isLive(check)&&check.themeId===t.id).sort((a,b)=>b.businessDate.localeCompare(a.businessDate)),last=checks[0],context=themeContext(t);return `<article class="theme-admin-row theme-card ${t.active?"":"ended"}" data-theme-id="${t.id}"><button class="theme-card-open" data-action="edit-theme" data-id="${t.id}"><strong>${esc(t.name)}</strong><small>${[...context,frequencyLabels[t.frequency],last?"最終 "+last.businessDate:"記録なし",t.active?"":"終了中"].filter(Boolean).map(esc).join("・")}</small>${t.description?`<span>${esc(t.description)}</span>`:""}</button><button class="secondary-button compact-button" data-action="edit-theme" data-id="${t.id}">カードを開く</button></article>`}).join("")||"<div class='empty'>まだありません。</div>";const tasks=db.tasks.filter(t=>approved(t)&&t.status!=="done");$("#classificationCount").textContent=tasks.length+"件";$("#classificationTasks").innerHTML=tasks.length?tasks.map(t=>`<article class="classification-card card" data-task-id="${t.id}"><p class="item-title">${esc(t.title)}</p><div class="two-columns"><label>カテゴリ<select data-field="categoryId">${options("categories",t.categoryId)}</select></label><label>プロジェクト<select data-field="projectId">${projectOptions(t.categoryId,t.projectId)}</select></label></div></article>`).join(""):"<div class='empty'>整理する未完了タスクはありません。</div>"}
 function renderRecurringRules(){const rows=db.recurringRules.filter(isLive);const labels={daily:"毎日",weekly:"毎週",monthly:"毎月",interval:"日ごと"};$("#recurringRuleList").innerHTML=rows.length?rows.map(rule=>{let schedule=labels[rule.frequency];if(rule.frequency==="weekly")schedule+=`（${rule.daysOfWeek.map(day=>"日月火水木金土"[day]).join("・")}）`;if(rule.frequency==="monthly")schedule+=` ${rule.dayOfMonth}日`;if(rule.frequency==="interval")schedule=`${rule.interval}日ごと`;const context=[nameOf("categories",rule.categoryId,true),nameOf("projects",rule.projectId,true)].filter(Boolean);return `<article class="item" data-rule-id="${rule.id}"><div class="item-body"><p class="item-title">${esc(rule.title)}</p><div class="meta"><span>${schedule}</span><span>${rule.startDate}から</span>${context.map(value=>`<span>${esc(value)}</span>`).join("")}${rule.active?"":"<span>停止中</span>"}</div></div><div class="button-row"><button class="more" data-action="edit-recurring">編集</button><button class="secondary-button" data-action="toggle-recurring">${rule.active?"停止":"再開"}</button></div></article>`}).join(""):"<div class='empty'>繰り返し設定はありません。</div>"}
 function recurrenceLabel(task){const recurrence=task.pendingRecurrence||db.recurringRules.find(item=>isLive(item)&&item.id===task.recurrenceRuleId);if(!recurrence)return "";const frequency={daily:"毎日",weekly:"毎週",monthly:"毎月",interval:`${recurrence.interval||1}日ごと`}[recurrence.frequency]||"繰り返し";return `繰り返し：${frequency}`}
-function pendingTaskHtml(t){const details=[t.startDate?`開始 ${t.startDate}`:"",t.dueDate?`期限 ${t.dueDate}`:"",t.priority&&t.priority!=="none"?`優先度 ${t.priority}`:"",t.estimateMinutes?`見積 ${t.estimateMinutes}分`:"",recurrenceLabel(t)].filter(Boolean).map(value=>`<span>${esc(value)}</span>`).join("");return `<article class="item" data-task-id="${t.id}"><div class="item-body"><p class="item-title">${esc(t.title)}</p><div class="meta"><span>新規タスク</span>${metaFor(t)}${details}</div></div><div class="button-row"><button class="secondary-button" data-action="approve-pending">承認</button><button class="more danger" data-action="reject-pending">削除</button></div></article>`}
+const pendingTask=t=>isLive(t)&&t.approvalStatus==="pending";
+const destinationChange=c=>["destination","projectId","categoryId"].includes(c.field);
+const pendingChangeFields=new Set(["description","startDate","dueDate","priority","estimateMinutes","todayDate","weekStatusKey","monthStatusKey"]);
+function pendingTaskHtml(t){
+ const wish=t.recordKind==="wish";
+ const details=wish?[nameOf("wishLists",t.wishListId)||"リスト未設定"]:[
+  t.startDate?`開始 ${t.startDate}`:"",t.dueDate?`期限 ${t.dueDate}`:"",
+  t.priority&&t.priority!=="none"?`優先度 ${t.priority}`:"",t.estimateMinutes?`見積 ${t.estimateMinutes}分`:"",recurrenceLabel(t)
+ ];
+ return `<article class="item" data-task-id="${esc(t.id)}"><div class="item-body"><p class="item-title">${esc(t.title)}</p><div class="meta"><span>${wish?"新規Wish":"新規タスク"}</span>${metaFor(t)}${details.filter(Boolean).map(value=>`<span>${esc(value)}</span>`).join("")}</div></div><div class="button-row"><button class="secondary-button" data-action="edit-pending">編集</button><button class="secondary-button" data-action="approve-pending">承認</button><button class="more danger" data-action="reject-pending">削除</button></div></article>`;
+}
 function changeValueLabel(field,value){if(field==="categoryId")return nameOf("categories",value)||"指定なし";if(field==="projectId")return nameOf("projects",value)||"指定なし";if(field==="priority")return ({none:"指定なし",low:"低",medium:"中",high:"高",urgent:"至急"})[value]||"指定なし";if(field==="estimateMinutes")return value?value+"分":"指定なし";if(["weekStatusKey","monthStatusKey"].includes(field))return value?"チェックあり":"チェックなし";return value||"指定なし"}
-function pendingChangeHtml(c){const task=db.tasks.find(t=>t.id===c.taskId),labels={categoryId:"カテゴリ",projectId:"プロジェクト",description:"詳細",startDate:"とりかかり日",dueDate:"締め切り日",priority:"優先順位",estimateMinutes:"見積もり時間",weekStatusKey:"今週",monthStatusKey:"今月"},kind=labels[c.field]||c.field;return `<article class="item" data-change-id="${c.id}"><div class="item-body"><p class="item-title">${esc(task?.title||"対象タスクなし")}</p><div class="meta"><span>変更提案</span><span>${esc(kind)}：${esc(changeValueLabel(c.field,c.fromValue))} → ${esc(changeValueLabel(c.field,c.toValue))}</span></div></div><div class="button-row"><button class="secondary-button" data-action="approve-change">承認</button><button class="more danger" data-action="reject-change">削除</button></div></article>`}
-function renderPending(){const tasks=db.tasks.filter(t=>isLive(t)&&t.approvalStatus==="pending"),changes=db.aiChanges.filter(c=>c.status==="pending");$("#inboxBadge").hidden=!(tasks.length+changes.length);$("#inboxBadge").textContent=tasks.length+changes.length;$("#approveAll").disabled=!(tasks.length+changes.length);$("#pendingItems").innerHTML=tasks.length+changes.length?[...tasks.map(pendingTaskHtml),...changes.map(pendingChangeHtml)].join(""):"<div class='empty'>未承認の項目はありません。</div>"}
-function approvePendingTask(task){let rule=null;if(task.pendingRecurrence){rule=Data.normalizeRecurringRule({id:uid(),title:task.title,description:task.description,categoryId:task.categoryId,projectId:task.projectId,priority:task.priority,estimateMinutes:task.estimateMinutes,...task.pendingRecurrence,approvalStatus:"approved",source:"ai",updatedBy:"user",createdAt:now(),updatedAt:now()});db.recurringRules.push(rule)}trackTaskPlanChange(task,currentDay());Data.updateTask(task,{approvalStatus:"approved",todayDate:currentDay(),recurrenceRuleId:rule?.id||task.recurrenceRuleId,occurrenceDate:rule?currentDay():task.occurrenceDate,pendingRecurrence:null},"user");Data.generateDueTasks(db,currentDay())}
+function pendingChangeDestination(change,task){
+ if(change.field==="destination")return change.toValue||{};
+ if(change.field==="projectId"){
+  const projectId=change.toValue||"";
+  return {projectId,categoryId:projectId?(itemOf("projects",projectId)?.categoryId||""):(task?.categoryId||"")};
+ }
+ const categoryId=change.toValue||"";
+ const project=itemOf("projects",task?.projectId);
+ return {categoryId,projectId:project&&(project.categoryId||"")===categoryId?project.id:""};
+}
+function destinationLabel({categoryId,projectId}={}){
+ return [categoryId&&(nameOf("categories",categoryId)||"削除済みカテゴリ"),projectId&&(nameOf("projects",projectId)||"削除済みプロジェクト")].filter(Boolean).join(" / ")||"指定なし";
+}
+function pendingChangeHtml(c){
+ const task=db.tasks.find(t=>t.id===c.taskId&&isLive(t));
+ const move=destinationChange(c);
+ const labels={description:"詳細",startDate:"とりかかり日",dueDate:"締め切り日",priority:"優先順位",estimateMinutes:"見積もり時間",todayDate:"日の予定",weekStatusKey:"週の予定",monthStatusKey:"月の予定"};
+ const from=move?destinationLabel(task):changeValueLabel(c.field,c.fromValue);
+ const to=move?destinationLabel(pendingChangeDestination(c,task)):changeValueLabel(c.field,c.toValue);
+ return `<article class="item" data-change-id="${esc(c.id)}"><div class="item-body"><p class="item-title">${esc(task?.title||"対象タスクなし")}</p><div class="meta"><span>変更提案</span><span>${esc(move?"登録先":labels[c.field]||c.field)}：${esc(from)} → ${esc(to)}</span></div></div><div class="button-row">${move&&task?'<button class="secondary-button" data-action="edit-change">編集</button>':""}<button class="secondary-button" data-action="approve-change">承認</button><button class="more danger" data-action="reject-change">削除</button></div></article>`;
+}
+function renderPending(){
+ const tasks=db.tasks.filter(pendingTask),changes=db.aiChanges.filter(c=>c.status==="pending"),count=tasks.length+changes.length;
+ $("#inboxBadge").hidden=!count;
+ $("#inboxBadge").textContent=count;
+ $("#approveAll").disabled=!count;
+ $("#pendingItems").innerHTML=count?[...tasks.map(pendingTaskHtml),...changes.map(pendingChangeHtml)].join(""):"<div class='empty'>未承認の項目はありません。</div>";
+}
+function liveClassification(kind,id){
+ return id?db[kind].find(item=>item.id===id&&isLive(item)):null;
+}
+function currentDestination({categoryId="",projectId=""}){
+ const project=liveClassification("projects",projectId);
+ if(projectId&&!project)return null;
+ const parentId=project?(project.categoryId||""):categoryId;
+ if(parentId&&!liveClassification("categories",parentId))return null;
+ return {categoryId:parentId,projectId};
+}
+function pendingWishFields(wishListId){
+ return {recordKind:"wish",wishListId,todayDate:null,startDate:null,dueDate:null,recurrenceRuleId:null,occurrenceDate:null,pendingRecurrence:null};
+}
+function approvePendingTask(task){
+ const destination=currentDestination(task);
+ if(!destination)return false;
+ if(task.recordKind==="wish"){
+  const wishListId=liveClassification("wishLists",task.wishListId)?.id||"";
+  trackTaskPlanChange(task,null);
+  Data.updateTask(task,{...destination,...pendingWishFields(wishListId),approvalStatus:"approved",status:"open",completedAt:null},"user");
+  return true;
+ }
+ const today=currentDay();
+ let rule=null;
+ if(task.pendingRecurrence){
+  rule=Data.normalizeRecurringRule({id:uid(),title:task.title,description:task.description,...destination,priority:task.priority,estimateMinutes:task.estimateMinutes,...task.pendingRecurrence,approvalStatus:"approved",source:"ai",updatedBy:"user",createdAt:now(),updatedAt:now()});
+  db.recurringRules.push(rule);
+ }
+ trackTaskPlanChange(task,today);
+ Data.updateTask(task,{...destination,wishListId:"",approvalStatus:"approved",status:"open",completedAt:null,todayDate:today,recurrenceRuleId:rule?.id||task.recurrenceRuleId,occurrenceDate:rule?today:task.occurrenceDate,pendingRecurrence:null},"user");
+ Data.generateDueTasks(db,currentDay());
+ return true;
+}
+function approvePendingChange(change){
+ const task=db.tasks.find(t=>t.id===change.taskId&&isLive(t)&&!pendingTask(t));
+ if(!task)return false;
+ if(destinationChange(change)){
+  const destination=currentDestination(pendingChangeDestination(change,task));
+  if(!destination)return false;
+  Data.updateTask(task,destination,"ai");
+ }else{
+  if(!pendingChangeFields.has(change.field)||(task.recordKind==="wish"&&["todayDate","startDate","dueDate"].includes(change.field)))return false;
+  if(change.field==="todayDate")trackTaskPlanChange(task,change.toValue);
+  Data.updateTask(task,{[change.field]:change.toValue},"ai");
+ }
+ change.status="approved";
+ return true;
+}
 function rejectPendingTask(task){Data.updateTask(task,{deletedAt:now(),pendingRecurrence:null},"user")}
+function updatePendingEditorKind(){
+ const dialog=$("#pendingEditor"),wish=!dialog.dataset.changeId&&$("#pendingRecordKind").value==="wish";
+ $("#pendingWishListField").hidden=!wish;
+ $("#pendingWishConversionNote").hidden=!(wish&&dialog.dataset.hasTaskSettings==="true");
+}
+function openPendingEditor(task,change){
+ const dialog=$("#pendingEditor");
+ const {categoryId,projectId}=change?pendingChangeDestination(change,task):task;
+ const project=liveClassification("projects",projectId);
+ dialog.dataset.taskId=task.id;
+ dialog.dataset.changeId=change?.id||"";
+ dialog.dataset.hasTaskSettings=String(Boolean(task.startDate||task.dueDate||task.pendingRecurrence));
+ $("#pendingEditorTitle").textContent=task.title;
+ $("#pendingKindField").hidden=Boolean(change);
+ $("#pendingRecordKind").value=task.recordKind==="wish"?"wish":"task";
+ $("#pendingCategory").innerHTML=options("categories",project?(project.categoryId||""):categoryId);
+ $("#pendingProject").innerHTML=projectOptions($("#pendingCategory").value,project?.id||"");
+ $("#pendingWishList").innerHTML=wishListOptions(task.wishListId);
+ updatePendingEditorKind();
+ dialog.showModal();
+}
+
 function renderDeleted(){const rows=[...db.tasks.filter(x=>x.deletedAt).map(x=>({...x,kind:"task",label:x.title,kindLabel:x.recordKind==="wish"?"Wish":"タスク"})),...db.journals.filter(x=>x.deletedAt).map(x=>({...x,kind:"journal",label:x.text,kindLabel:ActivityLog.isEntry(x)?"行動ログ":x.reviewPeriod?"振り返り":"日記"})),...db.contextNotes.filter(x=>x.deletedAt).map(x=>({...x,kind:"contextNote",label:x.text,kindLabel:"メモ"}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));$("#deletedItems").innerHTML=rows.length?rows.map(x=>`<article class="item" data-id="${x.id}" data-kind="${x.kind}"><div class="item-body"><p class="item-title">${esc(x.label)}</p><div class="meta"><span>${x.kindLabel}</span></div></div><div class="button-row"><button class="secondary-button" data-action="restore">復元</button><button class="more danger" data-action="purge">完全削除</button></div></article>`).join(""):"<div class='empty'>削除済みの記録はありません。</div>";$("#purgeAllDeleted").disabled=!rows.length}
 function orderButtons(kind,item,index,total){return `<div class="order-buttons"><button type="button" class="more" data-action="move-display-up" data-kind="${kind}" data-id="${item.id}" ${index===0?"disabled":""} aria-label="上へ">↑</button><button type="button" class="more" data-action="move-display-down" data-kind="${kind}" data-id="${item.id}" ${index===total-1?"disabled":""} aria-label="下へ">↓</button></div>`}
 function renderClassificationOrderSettings(){const root=$("#classificationOrderSettings");if(!root)return;const categories=orderedCategories(),categoryRows=categories.map((category,index)=>{const projects=orderedProjects(category.id);return `<section class="classification-order-group"><div class="classification-order-row category-order-row"><strong>${esc(category.name)}</strong>${orderButtons("categories",category,index,categories.length)}</div>${projects.length?`<div class="project-order-list">${projects.map((project,projectIndex)=>`<div class="classification-order-row"><span>${esc(project.name)}</span>${orderButtons("projects",project,projectIndex,projects.length)}</div>`).join("")}</div>`:'<small>所属プロジェクトなし</small>'}</section>`}).join(""),uncategorized=orderedProjects("");root.innerHTML=`<h3>カテゴリ</h3>${categoryRows||'<div class="empty compact-empty">カテゴリはありません。</div>'}<section class="classification-order-group"><div class="classification-order-row category-order-row"><strong>カテゴリなし</strong></div>${uncategorized.length?`<div class="project-order-list">${uncategorized.map((project,index)=>`<div class="classification-order-row"><span>${esc(project.name)}</span>${orderButtons("projects",project,index,uncategorized.length)}</div>`).join("")}</div>`:'<small>所属プロジェクトなし</small>'}</section>`}
@@ -614,7 +719,41 @@ function renderAll(){
 async function addTask(value,source="manual",approvalStatus="approved",requestId=""){if(requestId&&db.importHistory.some(x=>x.requestId===requestId))return null;const task=Data.createTask({...value,source,approvalStatus,requestId,updatedBy:source==="ai"?"ai":"user"});db.tasks.push(task);if(task.todayDate)rememberTaskPlan(task.id,task.todayDate);if(requestId)db.importHistory.push({requestId,receivedAt:now()});await persist();return task}
 async function actTask(target,action){const row=target.closest("[data-task-id]"),task=db.tasks.find(x=>x.id===row?.dataset.taskId);if(!task)return;const changes={},period=target.dataset.period;if(action==="star"&&period==="today"){changes.todayDate=task.todayDate===currentDay()?tomorrowDay():task.todayDate===tomorrowDay()?null:currentDay();trackTaskPlanChange(task,changes.todayDate)}if(action==="star"&&period==="week")changes.weekStatusKey=isThisWeek(task)?nextWeekKey():isNextWeek(task)?null:currentWeek();if(action==="star"&&period==="month")changes.monthStatusKey=isThisMonth(task)?nextMonthKey():isNextMonth(task)?null:currentMonth();if(action==="complete"){const backdate=completionDateMode==="yesterday"&&Boolean(target.closest("#today,#capture")),completionDay=backdate?addDays(currentDay(),-1):currentDay();trackTaskPlanChange(task,null,{keepPrevious:task.todayDate===completionDay});Object.assign(changes,{status:"done",completedAt:backdate?completionDay+"T12:00:00.000Z":now(),todayDate:null})}if(action==="delete"){trackTaskPlanChange(task,null);changes.deletedAt=now()}if(action==="change-date"){const value=prompt("正しい完了日（YYYY-MM-DD）",taskDate(task));if(value&&/^\d{4}-\d{2}-\d{2}$/.test(value))changes.completedAt=value+"T12:00:00.000Z"}Data.updateTask(task,changes,"user");await persist();renderAll()}
 function ensureName(kind,name){if(!name)return"";let item=db[kind].find(x=>isLive(x)&&x.name.toLowerCase()===name.trim().toLowerCase());if(!item){item={id:uid(),name:name.trim(),displayOrder:Math.max(0,...db[kind].filter(isLive).map(x=>x.displayOrder||0))+1,createdAt:now(),deletedAt:null};if(kind==="projects")item.categoryId="";db[kind].push(item)}return item.id}
-async function receiveAITasks(payload){const values=Array.isArray(payload)?payload:payload.tasks||[];let added=0;for(const [i,v] of values.entries()){if(!v.title?.trim())continue;const requestId=v.requestId||payload.requestId&&`${payload.requestId}:${i}`||"";const task=await addTask({title:v.title,description:v.description||"",categoryId:ensureName("categories",v.category),projectId:ensureName("projects",v.project),startDate:v.startDate||null,dueDate:v.dueDate||null,priority:v.priority||"none",estimateMinutes:Number.isInteger(v.estimateMinutes)?v.estimateMinutes:null,weekStatusKey:v.weekStatus?currentWeek():null,monthStatusKey:v.monthStatus?currentMonth():null},"ai","pending",requestId);if(task)added++}await persist();renderAll();return {received:added}}
+function bridgeClassificationId(kind,id,name,categoryId=""){
+ if(id)return liveClassification(kind,id)?.id??null;
+ if(!name)return "";
+ const matches=db[kind].filter(item=>isLive(item)&&item.name.toLowerCase()===name.trim().toLowerCase()&&
+  (kind!=="projects"||!categoryId||item.categoryId===categoryId));
+ return matches.length===1?matches[0].id:null;
+}
+async function receiveAITasks(payload){
+ const values=Array.isArray(payload)?payload:payload.tasks||[],unresolved=[];
+ let received=0;
+ for(const [index,input] of values.entries()){
+  if(!input.title?.trim())continue;
+  const categoryId=bridgeClassificationId("categories",input.categoryId,input.category);
+  const projectId=bridgeClassificationId("projects",input.projectId,input.project,categoryId);
+  const wish=input.recordKind==="wish";
+  const wishListId=wish?bridgeClassificationId("wishLists",input.wishListId,input.wishList):"";
+  const destination=currentDestination({categoryId,projectId});
+  const project=liveClassification("projects",projectId);
+  if(!destination||[categoryId,projectId,wishListId].includes(null)||(project&&categoryId&&categoryId!==destination.categoryId)){
+   unresolved.push(index);
+   continue;
+  }
+  const requestId=input.requestId||(payload.requestId?`${payload.requestId}:${index}`:"");
+  const kindFields=wish?pendingWishFields(wishListId):{startDate:input.startDate||null,dueDate:input.dueDate||null};
+  const task=await addTask({
+   ...destination,...kindFields,title:input.title,description:input.description||"",
+   priority:input.priority||"none",estimateMinutes:Number.isInteger(input.estimateMinutes)?input.estimateMinutes:null,
+   weekStatusKey:input.weekStatusKey||(input.weekStatus?currentWeek():null),
+   monthStatusKey:input.monthStatusKey||(input.monthStatus?currentMonth():null)
+  },"ai","pending",requestId);
+  if(task)received++;
+ }
+ renderAll();
+ return unresolved.length?{received,unresolved}:{received};
+}
 async function receiveAIChanges(payload){const allowed=["categoryId","projectId","description","startDate","dueDate","priority","estimateMinutes","weekStatus","monthStatus"],changes=Array.isArray(payload)?payload:payload.changes||[];let added=0;for(const [i,v] of changes.entries()){const task=db.tasks.find(t=>t.id===v.taskId&&approved(t));if(!task||!allowed.includes(v.field))continue;const requestId=v.requestId||(!Array.isArray(payload)&&payload.requestId?`${payload.requestId}:${i}`:"");if(requestId&&db.importHistory.some(x=>x.requestId===requestId))continue;const requested=v.value??v.valueId??null,field=v.field==="weekStatus"?"weekStatusKey":v.field==="monthStatus"?"monthStatusKey":v.field,toValue=v.field==="weekStatus"?(requested?currentWeek():null):v.field==="monthStatus"?(requested?currentMonth():null):requested,fromValue=task[field]??null;db.aiChanges.push({id:uid(),taskId:task.id,field,fromValue,toValue,status:"pending",createdAt:now(),requestId});if(requestId)db.importHistory.push({requestId,receivedAt:now()});added++}await persist();renderAll();return {received:added}}
 window.SimpleStepBridge={receiveAITasks,receiveAIChanges};
 
@@ -986,7 +1125,75 @@ function setupPeriodReviewControls(){
  dialog.addEventListener("cancel",event=>{if(saving)event.preventDefault()});
  form.addEventListener("submit",event=>{event.preventDefault();return saveReview()});
 }
+function setupPendingInbox(){
+ $("#pendingRecordKind").onchange=updatePendingEditorKind;
+ $("#pendingCategory").onchange=event=>{$("#pendingProject").innerHTML=projectOptions(event.target.value)};
+ $("#pendingProject").onchange=event=>{
+  const project=liveClassification("projects",event.target.value);
+  if(project)$("#pendingCategory").value=project.categoryId||"";
+ };
+ $("#pendingEditorForm").onsubmit=async event=>{
+  event.preventDefault();
+  const dialog=$("#pendingEditor");
+  if(event.submitter?.value==="cancel"){dialog.close();return;}
+  const task=db.tasks.find(t=>t.id===dialog.dataset.taskId&&isLive(t));
+  const destination=currentDestination({categoryId:$("#pendingCategory").value,projectId:$("#pendingProject").value});
+  if(!task||!destination)return;
+  if(dialog.dataset.changeId){
+   const change=db.aiChanges.find(c=>c.id===dialog.dataset.changeId&&c.status==="pending"&&destinationChange(c));
+   if(!change)return;
+   Object.assign(change,{
+    field:"destination",fromValue:{categoryId:task.categoryId,projectId:task.projectId},toValue:destination,updatedAt:now()
+   });
+  }else{
+   if(!pendingTask(task))return;
+   const isPendingWish=$("#pendingRecordKind").value==="wish";
+   if(isPendingWish)trackTaskPlanChange(task,null);
+   const kindFields=isPendingWish?pendingWishFields($("#pendingWishList").value):{recordKind:"task",wishListId:""};
+   Data.updateTask(task,{...destination,...kindFields},"user");
+  }
+  await persist();
+  dialog.close();
+  renderAll();
+ };
+
+ $("#pendingItems").onclick=async event=>{
+  const button=event.target.closest("[data-action]");
+  if(!button)return;
+  const action=button.dataset.action;
+  const taskId=button.closest("[data-task-id]")?.dataset.taskId;
+  const changeId=button.closest("[data-change-id]")?.dataset.changeId;
+  const task=db.tasks.find(t=>t.id===taskId&&pendingTask(t));
+  const change=db.aiChanges.find(c=>c.id===changeId&&c.status==="pending");
+  if(action==="edit-pending"&&task){openPendingEditor(task);return;}
+  if(action==="edit-change"&&change){
+   const target=db.tasks.find(t=>t.id===change.taskId&&isLive(t)&&!pendingTask(t));
+   if(target)openPendingEditor(target,change);
+   return;
+  }
+  if(action==="approve-pending"&&task){
+   if(!approvePendingTask(task)){alert("登録先を編集してから承認してください。");return;}
+  }else if(action==="reject-pending"&&task){
+   rejectPendingTask(task);
+  }else if(action==="approve-change"&&change){
+   if(!approvePendingChange(change)){alert("この提案を承認できません。対象タスクや登録先を確認してください。");return;}
+  }else if(action==="reject-change"&&change){
+   change.status="rejected";
+  }else return;
+  await persist();
+  renderAll();
+ };
+ $("#approveAll").onclick=async()=>{
+  const tasks=db.tasks.filter(pendingTask),changes=db.aiChanges.filter(c=>c.status==="pending");
+  const taskResults=tasks.map(approvePendingTask),changeResults=changes.map(approvePendingChange);
+  await persist();
+  renderAll();
+  if([...taskResults,...changeResults].includes(false))alert("一部の項目が承認できませんでした。未承認に残った項目を確認してください。");
+ };
+}
+
 function setupEvents(){
+setupPendingInbox();
 $$("[data-activity-log-form]").forEach(setupActivityLogForm);
 setupActivityLogEditor();
 document.body.addEventListener("click",addJournalActivitySummary);
@@ -1077,9 +1284,7 @@ $("#outlook").onclick=async e=>{const view=e.target.closest("[data-outlook-view]
 $("#dayRolloverTime").onchange=async e=>{db.settings.dayRolloverTime=e.target.value;reconcilePeriodStatuses();reconcileRoutines();lastToday=currentDay();await persist();renderAll()};
 $("#purgeAllDeleted").onclick=async()=>{const count=db.tasks.filter(x=>x.deletedAt).length+db.journals.filter(x=>x.deletedAt).length+db.contextNotes.filter(x=>x.deletedAt).length;if(!count||!confirm(`削除済みの記録 ${count}件をすべて完全に削除しますか？\nこの操作は元に戻せません。`))return;db.tasks=db.tasks.filter(x=>!x.deletedAt);db.journals=db.journals.filter(x=>!x.deletedAt);db.contextNotes=db.contextNotes.filter(x=>!x.deletedAt);await persist();renderAll()};
 document.body.addEventListener("click",async e=>{const button=e.target.closest("[data-action]"),action=button?.dataset.action,row=button?.closest('[data-kind="contextNote"]');if(!row||!["restore","purge"].includes(action))return;e.stopImmediatePropagation();const index=db.contextNotes.findIndex(note=>note.id===row.dataset.id);if(index<0)return;if(action==="restore")db.contextNotes[index].deletedAt=null;else if(confirm("このメモを完全に削除しますか？"))db.contextNotes.splice(index,1);else return;await persist();renderAll()});
-document.body.addEventListener("click",async e=>{const a=e.target.dataset.action;if(!a)return;if(a==="edit-task"){openTaskEditor(e.target.closest("[data-task-id]")?.dataset.taskId);return}if(a==="edit-recurring"){openRecurringEditor(e.target.closest("[data-rule-id]")?.dataset.ruleId);return}if(a==="toggle-recurring"){const rule=db.recurringRules.find(item=>item.id===e.target.closest("[data-rule-id]")?.dataset.ruleId);if(rule){rule.active=!rule.active;rule.updatedAt=now();rule.updatedBy="user";rule.version=(rule.version||1)+1}}if(a==="menu"){const p=e.target.nextElementSibling;$$(".menu-panel").forEach(x=>{if(x!==p)x.hidden=true});p.hidden=!p.hidden;return}if(["star","complete","delete","change-date"].includes(a))return actTask(e.target,a);if(a==="delete-journal"){const j=db.journals.find(x=>x.id===e.target.closest("[data-journal-id]")?.dataset.journalId);if(j)j.deletedAt=now()}if(a==="approve-pending"||a==="reject-pending"){const t=db.tasks.find(x=>x.id===e.target.closest("[data-task-id]")?.dataset.taskId);if(t)a==="approve-pending"?Data.updateTask(t,{approvalStatus:"approved",todayDate:currentDay()},"user"):Data.updateTask(t,{deletedAt:now()},"user")}if(a==="approve-change"||a==="reject-change"){const c=db.aiChanges.find(x=>x.id===e.target.closest("[data-change-id]")?.dataset.changeId);if(c){if(a==="approve-change"){const t=db.tasks.find(x=>x.id===c.taskId);if(t)Data.updateTask(t,{[c.field]:c.toValue},"ai")}c.status=a==="approve-change"?"approved":"rejected"}}if(a==="rename-class"){const item=db[e.target.dataset.kind].find(x=>x.id===e.target.dataset.id),value=prompt("新しい名前",item?.name);if(item&&value?.trim())item.name=value.trim()}if(a==="delete-class"){const kind=e.target.dataset.kind,id=e.target.dataset.id,item=db[kind].find(x=>x.id===id);if(item){item.deletedAt=now();const field=kind==="categories"?"categoryId":"projectId";db.tasks.forEach(t=>{if(t[field]===id)Data.updateTask(t,{[field]:""},"user")})}}if(a==="rename-theme"){const item=db.themes.find(t=>t.id===e.target.dataset.id),value=prompt("新しいテーマ名",item?.name);if(item&&value?.trim())item.name=value.trim()}if(a==="toggle-theme"){const item=db.themes.find(t=>t.id===e.target.dataset.id);if(item){item.active=!item.active;item.endedAt=item.active?null:now()}}if(a==="restore"||a==="purge"){const row=e.target.closest("[data-kind]"),list=row.dataset.kind==="task"?db.tasks:db.journals,index=list.findIndex(x=>x.id===row.dataset.id);if(a==="restore")list[index].deletedAt=null;else if(confirm("完全に削除しますか？"))list.splice(index,1)}await persist();renderAll()});
-document.body.addEventListener("click",async e=>{const button=e.target.closest('[data-action="approve-pending"],[data-action="reject-pending"]');if(!button)return;e.preventDefault();e.stopImmediatePropagation();const task=db.tasks.find(item=>item.id===button.closest("[data-task-id]")?.dataset.taskId);if(!task)return;button.dataset.action==="approve-pending"?approvePendingTask(task):rejectPendingTask(task);await persist();renderAll()},true);
-$("#approveAll").onclick=async()=>{db.tasks.filter(t=>isLive(t)&&t.approvalStatus==="pending").forEach(approvePendingTask);db.aiChanges.filter(c=>c.status==="pending").forEach(c=>{const t=db.tasks.find(x=>x.id===c.taskId);if(t)Data.updateTask(t,{[c.field]:c.toValue},"ai");c.status="approved"});await persist();renderAll()};
+document.body.addEventListener("click",async e=>{const a=e.target.dataset.action;if(!a)return;if(a==="edit-task"){openTaskEditor(e.target.closest("[data-task-id]")?.dataset.taskId);return}if(a==="edit-recurring"){openRecurringEditor(e.target.closest("[data-rule-id]")?.dataset.ruleId);return}if(a==="toggle-recurring"){const rule=db.recurringRules.find(item=>item.id===e.target.closest("[data-rule-id]")?.dataset.ruleId);if(rule){rule.active=!rule.active;rule.updatedAt=now();rule.updatedBy="user";rule.version=(rule.version||1)+1}}if(a==="menu"){const p=e.target.nextElementSibling;$$(".menu-panel").forEach(x=>{if(x!==p)x.hidden=true});p.hidden=!p.hidden;return}if(["star","complete","delete","change-date"].includes(a))return actTask(e.target,a);if(a==="delete-journal"){const j=db.journals.find(x=>x.id===e.target.closest("[data-journal-id]")?.dataset.journalId);if(j)j.deletedAt=now()}if(a==="rename-class"){const item=db[e.target.dataset.kind].find(x=>x.id===e.target.dataset.id),value=prompt("新しい名前",item?.name);if(item&&value?.trim())item.name=value.trim()}if(a==="delete-class"){const kind=e.target.dataset.kind,id=e.target.dataset.id,item=db[kind].find(x=>x.id===id);if(item){item.deletedAt=now();const field=kind==="categories"?"categoryId":"projectId";db.tasks.forEach(t=>{if(t[field]===id)Data.updateTask(t,{[field]:""},"user")})}}if(a==="rename-theme"){const item=db.themes.find(t=>t.id===e.target.dataset.id),value=prompt("新しいテーマ名",item?.name);if(item&&value?.trim())item.name=value.trim()}if(a==="toggle-theme"){const item=db.themes.find(t=>t.id===e.target.dataset.id);if(item){item.active=!item.active;item.endedAt=item.active?null:now()}}if(a==="restore"||a==="purge"){const row=e.target.closest("[data-kind]"),list=row.dataset.kind==="task"?db.tasks:db.journals,index=list.findIndex(x=>x.id===row.dataset.id);if(a==="restore")list[index].deletedAt=null;else if(confirm("完全に削除しますか？"))list.splice(index,1)}await persist();renderAll()});
 $("#exportBackup").onclick=()=>{const blob=new Blob([JSON.stringify(db,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="simple-step-v2-"+dateKey()+".json";a.click();URL.revokeObjectURL(a.href)};$("#importBackup").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const value=Data.migrate(JSON.parse(await f.text()));if(!confirm("現在のVer.2データを、バックアップの内容に置き換えますか？"))return;db=value;await persist();renderAll()}catch{alert("有効なバックアップではありません。")}e.target.value=""}
 }
 async function initialize(){await window.SimpleStepCloud?.ready;db=await Data.repository.load();lastToday=currentDay();activeDate=lastToday;calendarMonth=activeDate.slice(0,7);reconcilePeriodStatuses();reconcileRoutines();Data.generateDueTasks(db,lastToday);await persist();$("#reviewDate").value=activeDate;setupRoutinePage();setupProjectViews();setupHierarchyManagement();setupManageAccordions();setupEvents();renderAll();const settingsGrid=$("#settings .settings-grid");if(settingsGrid&&!$("#cloudAccountCard")){const card=document.createElement("section");card.id="cloudAccountCard";card.className="card";card.innerHTML=`<h2>オンライン保存</h2><p>Supabaseにログイン中です。PCとスマートフォンで同じデータを利用できます。</p><button id="cloudSignOut" class="secondary-button" type="button">ログアウト</button>`;settingsGrid.append(card);$("#cloudSignOut").onclick=()=>window.SimpleStepCloud.signOut()}if(localStorage.getItem(LEGACY_KEY)&&!localStorage.getItem(Data.STORAGE_KEY+"-legacy-noted"))localStorage.setItem(Data.STORAGE_KEY+"-legacy-noted",now());setInterval(async()=>{const day=currentDay();if(day!==lastToday){if($("#reviewDate").value===lastToday)$("#reviewDate").value=day;lastToday=day;reconcilePeriodStatuses();reconcileRoutines();Data.generateDueTasks(db,lastToday);renderAll();await persist().catch(error=>console.error("Day rollover save failed",error))}},60000);document.addEventListener("visibilitychange",async()=>{if(document.visibilityState!=="visible")return;try{const fresh=await Data.repository.refresh();if(fresh){db=fresh;const day=currentDay();if($("#reviewDate").value===lastToday)$("#reviewDate").value=day;lastToday=day;reconcilePeriodStatuses();reconcileRoutines();renderAll()}}catch(error){console.error("Cloud refresh failed",error)}})}

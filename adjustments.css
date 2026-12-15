@@ -114,3 +114,11 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
 .period-review-slide .daily-record-list{margin-top:9px}
 #periodReviewStatus:empty{display:none}
 #savePeriodReview{margin-left:auto}
+
+#pendingItems .item{grid-template-columns:minmax(0,1fr) auto}
+#pendingItems .item>.item-body{grid-column:1;overflow-wrap:anywhere}
+#pendingItems .item>.button-row{grid-column:2;align-self:center;gap:5px}
+@media(max-width:540px){
+ #pendingItems .item{grid-template-columns:minmax(0,1fr)}
+ #pendingItems .item>.button-row{grid-column:1;justify-content:flex-end;flex-wrap:wrap}
+}
