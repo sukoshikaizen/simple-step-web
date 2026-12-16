@@ -530,6 +530,8 @@ function renderRecurringRules(){const rows=db.recurringRules.filter(isLive);cons
 function recurrenceLabel(task){const recurrence=task.pendingRecurrence||db.recurringRules.find(item=>isLive(item)&&item.id===task.recurrenceRuleId);if(!recurrence)return "";const frequency={daily:"毎日",weekly:"毎週",monthly:"毎月",interval:`${recurrence.interval||1}日ごと`}[recurrence.frequency]||"繰り返し";return `繰り返し：${frequency}`}
 const pendingTask=t=>isLive(t)&&t.approvalStatus==="pending";
 const destinationChange=c=>["destination","projectId","categoryId"].includes(c.field);
+const projectProposal=c=>c.field==="projectProposal";
+const projectProposalDrafts=new Map();
 const pendingChangeFields=new Set(["description","startDate","dueDate","priority","estimateMinutes","todayDate","weekStatusKey","monthStatusKey"]);
 function pendingTaskHtml(t){
  const wish=t.recordKind==="wish";
@@ -561,12 +563,59 @@ function pendingChangeHtml(c){
  const to=move?destinationLabel(pendingChangeDestination(c,task)):changeValueLabel(c.field,c.toValue);
  return `<article class="item" data-change-id="${esc(c.id)}"><div class="item-body"><p class="item-title">${esc(task?.title||"対象タスクなし")}</p><div class="meta"><span>変更提案</span><span>${esc(move?"登録先":labels[c.field]||c.field)}：${esc(from)} → ${esc(to)}</span></div></div><div class="button-row">${move&&task?'<button class="secondary-button" data-action="edit-change">編集</button>':""}<button class="secondary-button" data-action="approve-change">承認</button><button class="more danger" data-action="reject-change">削除</button></div></article>`;
 }
+function projectProposalCandidate(candidate,projectId){
+ const task=itemOf("tasks",candidate.taskId);
+ if(!task||!approved(task))return {task,unavailable:"対象タスクを確認できません"};
+ if(projectId&&task.projectId===projectId)return {task,unavailable:"登録済み"};
+ if((task.projectId||"")!==candidate.projectId||(task.categoryId||"")!==candidate.categoryId){
+  return {task,unavailable:"提案後に所属が変わりました"};
+ }
+ return {task,unavailable:""};
+}
+function projectProposalHtml(proposal){
+ const {destination,candidates}=proposal.toValue;
+ const existing=destination.mode==="existing";
+ const target=existing?liveClassification("projects",destination.projectId):null;
+ const draft=projectProposalDrafts.get(proposal.id);
+ const name=draft?.name??destination.name??"";
+ const categoryId=draft?.categoryId??destination.categoryId??"";
+ const targetLabel=existing?destinationLabel({categoryId:target?.categoryId,projectId:destination.projectId}):"新規プロジェクト";
+ let selectedCount=0;
+ const rows=candidates.map(candidate=>{
+  const {task,unavailable}=projectProposalCandidate(candidate,destination.projectId);
+  const checked=!unavailable&&draft?.selected.has(candidate.taskId);
+  if(checked)selectedCount++;
+  return `<label class="project-assignment-row">
+   <input type="checkbox" name="taskId" value="${esc(candidate.taskId)}" ${checked?"checked":""} ${unavailable?"disabled":""}>
+   <span><strong>${esc(task?.title||candidate.title)}</strong>
+    <small>現在の所属　${esc(destinationLabel(task||candidate))}${task?.status==="done"?" ・ 完了済み":""}</small>
+    <small>${esc(candidate.reason)}</small>${unavailable?`<small>${esc(unavailable)}</small>`:""}
+   </span>
+  </label>`;
+ }).join("");
+ return `<form class="card project-proposal-card" data-project-proposal-id="${esc(proposal.id)}">
+  <h3>プロジェクトへの登録提案</h3>
+  <p class="project-proposal-destination">${esc(targetLabel)}</p>
+  ${existing?"":`<div class="two-columns">
+   <label>プロジェクト名<input name="name" value="${esc(name)}" maxlength="100" required></label>
+   <label>親カテゴリ<select name="categoryId">${options("categories",categoryId)}</select></label>
+  </div>`}
+  <fieldset class="project-proposal-candidates"><legend>登録するタスクを選ぶ</legend><div class="stack">${rows}</div></fieldset>
+  <p class="project-proposal-message" role="status">${esc(draft?.message||(existing&&!target?"登録先のプロジェクトが見つかりません。":""))}</p>
+  <div class="button-row project-proposal-actions">
+   <button class="more danger" type="submit" value="reject" formnovalidate ${draft?.busy?"disabled":""}>提案を取り消す</button>
+   <button class="primary-button" type="submit" value="approve" ${!selectedCount||existing&&!target||draft?.busy?"disabled":""}>選んだタスクを承認</button>
+  </div>
+ </form>`;
+}
 function renderPending(){
  const tasks=db.tasks.filter(pendingTask),changes=db.aiChanges.filter(c=>c.status==="pending"),count=tasks.length+changes.length;
  $("#inboxBadge").hidden=!count;
  $("#inboxBadge").textContent=count;
- $("#approveAll").disabled=!count;
- $("#pendingItems").innerHTML=count?[...tasks.map(pendingTaskHtml),...changes.map(pendingChangeHtml)].join(""):"<div class='empty'>未承認の項目はありません。</div>";
+ $("#approveAll").disabled=!tasks.length&&!changes.some(change=>!projectProposal(change));
+ const pendingIds=new Set(changes.filter(projectProposal).map(change=>change.id));
+ for(const draftId of projectProposalDrafts.keys())if(!pendingIds.has(draftId))projectProposalDrafts.delete(draftId);
+ $("#pendingItems").innerHTML=count?[...tasks.map(pendingTaskHtml),...changes.map(change=>projectProposal(change)?projectProposalHtml(change):pendingChangeHtml(change))].join(""):"<div class='empty'>未承認の項目はありません。</div>";
 }
 function liveClassification(kind,id){
  return id?db[kind].find(item=>item.id===id&&isLive(item)):null;
@@ -602,6 +651,7 @@ function approvePendingTask(task){
  return true;
 }
 function approvePendingChange(change){
+ if(projectProposal(change))return false;
  const task=db.tasks.find(t=>t.id===change.taskId&&isLive(t)&&!pendingTask(t));
  if(!task)return false;
  if(destinationChange(change)){
@@ -637,6 +687,60 @@ function openPendingEditor(task,change){
  $("#pendingWishList").innerHTML=wishListOptions(task.wishListId);
  updatePendingEditorKind();
  dialog.showModal();
+}
+
+function readProjectProposalDraft(form){
+ const id=form.dataset.projectProposalId;
+ const draft=projectProposalDrafts.get(id)||{};
+ draft.selected=new Set([...form.querySelectorAll('input[name="taskId"]:checked:enabled')].map(input=>input.value));
+ draft.name=form.elements.namedItem("name")?.value;
+ draft.categoryId=form.elements.namedItem("categoryId")?.value;
+ projectProposalDrafts.set(id,draft);
+ return draft;
+}
+function updateProjectProposalActions(form,draft){
+ const proposal=itemOf("aiChanges",form.dataset.projectProposalId);
+ const projectId=proposal?.toValue?.destination?.projectId;
+ const canApprove=Boolean(proposal&&draft.selected.size&&(!projectId||liveClassification("projects",projectId)));
+ form.querySelector('button[value="approve"]').disabled=Boolean(draft.busy)||!canApprove;
+ form.querySelector('button[value="reject"]').disabled=Boolean(draft.busy);
+}
+async function reviewProjectProposal(event){
+ const form=event.target.closest("[data-project-proposal-id]");
+ if(!form)return;
+ event.preventDefault();
+ const proposal=itemOf("aiChanges",form.dataset.projectProposalId);
+ if(!proposal||proposal.status!=="pending"||!projectProposal(proposal))return;
+ const draft=readProjectProposalDraft(form);
+ const rejecting=event.submitter?.value==="reject";
+ if(draft.busy||(!rejecting&&!draft.selected.size))return;
+ draft.busy=true;
+ updateProjectProposalActions(form,draft);
+ const status=form.querySelector(".project-proposal-message");
+ status.textContent="反映中…";
+ try{
+  const fresh=await Data.repository.reviewProjectProposal(proposal.id,rejecting?null:[...draft.selected],draft);
+  if(!fresh)throw new Error("SIMPLESTEP_BROWSER_SESSION_REQUIRED");
+  draft.busy=false;
+  db=fresh;
+  renderAll();
+ }catch(error){
+  const messages={
+   SIMPLESTEP_TASKS_CHANGED:"候補の所属や状態が変わりました。登録先を確認して、選び直してください。",
+   SIMPLESTEP_DESTINATION_MISSING:"登録先のプロジェクトまたはカテゴリが見つかりません。",
+   SIMPLESTEP_DUPLICATE_PROJECT:"同じ名前のプロジェクトがあります。名前を変更してください。",
+   SIMPLESTEP_INVALID_NAME:"プロジェクト名を1〜100文字で入力してください。",
+   SIMPLESTEP_BROWSER_SESSION_REQUIRED:"SimpleStepにログインしてから操作してください。"
+  };
+  draft.message=messages[error.message]||"反映結果を確認できませんでした。もう一度お試しください。";
+  draft.busy=false;
+  if(["SIMPLESTEP_TASKS_CHANGED","SIMPLESTEP_DESTINATION_MISSING","SIMPLESTEP_PROPOSAL_MISSING"].includes(error.message)){
+   const fresh=await Data.repository.refresh().catch(()=>null);
+   if(fresh){db=fresh;renderAll();return;}
+  }
+  status.textContent=draft.message;
+  updateProjectProposalActions(form,draft);
+ }
 }
 
 function renderDeleted(){const rows=[...db.tasks.filter(x=>x.deletedAt).map(x=>({...x,kind:"task",label:x.title,kindLabel:x.recordKind==="wish"?"Wish":"タスク"})),...db.journals.filter(x=>x.deletedAt).map(x=>({...x,kind:"journal",label:x.text,kindLabel:ActivityLog.isEntry(x)?"行動ログ":x.reviewPeriod?"振り返り":"日記"})),...db.contextNotes.filter(x=>x.deletedAt).map(x=>({...x,kind:"contextNote",label:x.text,kindLabel:"メモ"}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));$("#deletedItems").innerHTML=rows.length?rows.map(x=>`<article class="item" data-id="${x.id}" data-kind="${x.kind}"><div class="item-body"><p class="item-title">${esc(x.label)}</p><div class="meta"><span>${x.kindLabel}</span></div></div><div class="button-row"><button class="secondary-button" data-action="restore">復元</button><button class="more danger" data-action="purge">完全削除</button></div></article>`).join(""):"<div class='empty'>削除済みの記録はありません。</div>";$("#purgeAllDeleted").disabled=!rows.length}
@@ -1157,6 +1261,11 @@ function setupPendingInbox(){
   renderAll();
  };
 
+ $("#pendingItems").oninput=event=>{
+  const form=event.target.closest("[data-project-proposal-id]");
+  if(form)updateProjectProposalActions(form,readProjectProposalDraft(form));
+ };
+ $("#pendingItems").onsubmit=reviewProjectProposal;
  $("#pendingItems").onclick=async event=>{
   const button=event.target.closest("[data-action]");
   if(!button)return;
@@ -1184,7 +1293,7 @@ function setupPendingInbox(){
   renderAll();
  };
  $("#approveAll").onclick=async()=>{
-  const tasks=db.tasks.filter(pendingTask),changes=db.aiChanges.filter(c=>c.status==="pending");
+  const tasks=db.tasks.filter(pendingTask),changes=db.aiChanges.filter(c=>c.status==="pending"&&!projectProposal(c));
   const taskResults=tasks.map(approvePendingTask),changeResults=changes.map(approvePendingChange);
   await persist();
   renderAll();

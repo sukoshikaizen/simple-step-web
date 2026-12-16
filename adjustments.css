@@ -122,3 +122,15 @@ input,select,textarea{min-width:0;max-width:100%}input:not([type="checkbox"]):no
  #pendingItems .item{grid-template-columns:minmax(0,1fr)}
  #pendingItems .item>.button-row{grid-column:1;justify-content:flex-end;flex-wrap:wrap}
 }
+
+.project-proposal-card{display:grid;gap:12px;padding:14px}
+.project-proposal-card h3,.project-proposal-card p{margin:0;overflow-wrap:anywhere}
+.project-proposal-destination{color:var(--green);font-weight:700}
+.project-proposal-card .two-columns label{display:grid;gap:5px}
+.project-proposal-candidates{min-width:0;margin:0;padding:0;border:0}
+.project-proposal-candidates legend{padding:0;margin-bottom:6px;font-weight:700}
+.project-proposal-candidates .project-assignment-row{overflow-wrap:anywhere}
+.project-proposal-message:empty{display:none}
+.project-proposal-message{color:var(--muted)}
+.project-proposal-actions{justify-content:flex-end;flex-wrap:wrap}
+.project-proposal-actions button:disabled{opacity:.5;cursor:default}

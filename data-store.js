@@ -471,6 +471,18 @@
       await saveCloud(db);
       localStorage.setItem(`${STORAGE_KEY}-cloud-cache`, JSON.stringify(db));
     },
+    async reviewProjectProposal(proposalId, selectedTaskIds, { name = null, categoryId = null } = {}) {
+      const cloud = window.SimpleStepCloud;
+      if (!cloud?.client || !cloud.getUser()) throw new Error("SIMPLESTEP_BROWSER_SESSION_REQUIRED");
+      const { error } = await cloud.client.rpc("review_simple_step_project_proposal", {
+        proposal_id: proposalId,
+        selected_task_ids: selectedTaskIds,
+        new_project_name: name,
+        new_category_id: categoryId
+      });
+      if (error) throw error;
+      return this.refresh();
+    },
     async refresh() {
       const rows = await fetchCloudRows();
       if (rows === null) return null;
