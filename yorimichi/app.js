@@ -56,7 +56,7 @@
     if(b.dataset.commentFocus)return document.querySelector(`[data-post="${b.dataset.commentFocus}"] input`).focus();
     if(b.dataset.cheer){const p=state.posts.find(p=>p.id===b.dataset.cheer);if(p.cheered)return;p.cheered=true;save();render();return toast(`⚑ ${p.user}さんに応援を送りました（デモ）`);}
     if(b.id==='simulate'){notice('はるさんから応援が届きました！「今日も一歩ずつ。応援してるよ！🌱」');render();return toast('💌 はるさんから応援が届きました（デモ）');}
-    if(b.id==='reset'){if(!confirm('追加したハビットや記録を消して、最初のデモに戻しますか？'))return;state=initial();save();view='home';filter='all';render();toast('最初のデモに戻しました');}
+    if(b.id==='reset'||b.dataset.resetDemo!==undefined){if(!confirm('テスト用の全状態をリセットします。追加ハビット・スタンプ・XP・ブースター・共有設定・いいね・コメント・応援・通知を最初のデモに戻しますか？'))return;if(stopPraise){stopPraise();stopPraise=null;}document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('#habit-form').reset();state=initial();G.ensure(state);save();view='home';filter='all';render();toast('全デモ状態をリセットしました。もう一度試せます！');}
   });
 
   function boostText(){const g=G.ensure(state),remaining=g.boostUntil-Date.now();return remaining>0?'⚡ XP 2倍 · あと'+Math.ceil(remaining/60000)+'分':g.boostClaimDay===G.localDay()?'今日のブースターは使用済み':'⚡ 15分間 XPを2倍にする';}
