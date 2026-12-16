@@ -11,3 +11,5 @@
 
 
 .reset-demo{margin-left:auto;margin-right:12px;border:1px solid #dcb08f;border-radius:9px;padding:8px 11px;background:#fff6ed;color:#95613e;font-size:11px;font-weight:700}@media(max-width:760px){.topbar>span{display:none}.reset-demo{font-size:12px;padding:10px;margin-left:0}}
+
+.topbar{gap:8px;flex-wrap:wrap;height:auto;min-height:81px;padding:12px 0}.topbar .reset-demo{margin:0;font-size:10px}.topbar .icon-button{flex-shrink:0}@media(max-width:760px){.topbar{min-height:70px}.topbar .reset-demo{font-size:10px;padding:9px 7px}}
